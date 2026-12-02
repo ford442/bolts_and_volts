@@ -112,7 +112,7 @@ Checkpoints are indexed by position among the **valid** entries, like hazards. T
 | `patrol` | no | `{x0, x1, speed}` | Moves along x between `x0` and `x1` at a constant `speed` (units/s), turning at each end. All three must be finite numbers or the hazard is static. `x0 > x1` is swapped, a negative `speed` uses its absolute value, `position.x` outside the range is clamped into it, and `speed: 0` is static. |
 | `label` | no | string | Author note; ignored. |
 
-Hazards are triggers, not solid: an **overlap** (touching edges do not count) puts the player back at the respawn point (`spawn`, or the latest checkpoint) at rest, ends any active ability (ready again), and returns a carried payload to its pad. Hazards, terminals and goals keep their state through a respawn; only a level load (`R`, level switch) resets them. A hazard a terminal has disabled stops moving and is drawn faded. First art is a tinted quad (red; grey when off).
+Hazards are triggers, not solid: an **overlap** (touching edges do not count) puts the player back at the respawn point (`spawn`, or the latest checkpoint) at rest, ends any active ability (ready again), and returns a carried payload to its pad. Hazards, terminals and goals keep their state through a respawn; only a level load (`R`, level switch) resets them. A hazard a terminal has disabled stops moving and uses its disabled sprite.
 
 Hazards are indexed by position among the **valid** entries (like platform `visual` flags): an entry the loader skips does not take an index, and the validator says when that shifts a terminal's target.
 
@@ -135,7 +135,9 @@ A single object, not an array. Overlap picks it up; it then rides centred on top
 | `disablesHazard` | yes | integer ≥ 0 | Index into the valid `hazards`. A missing or non-integer value skips the terminal; an index past the end makes it do nothing. |
 | `label` | no | string | Author note; ignored. |
 
-Pressing the ability key (`E`) while **Volts** overlaps an unused terminal disables that hazard for the rest of the level load and marks the terminal used (drawn green, then dim). That press is the terminal's: it works on the ground or in the air, and while hover is on cooldown, and it does not start a hover or touch the cooldown. Away from a terminal, or at a used one, `E` is the ability as before. Bolts at a terminal gets no terminal effect: `E` stays the ground pound, which only works airborne.
+Pressing the ability key (`E`) while **Volts** overlaps an unused terminal disables that hazard for the rest of the level load and marks the terminal used (shown by its used sprite). That press is the terminal's: it works on the ground or in the air, and while hover is on cooldown, and it does not start a hover or touch the cooldown. Away from a terminal, or at a used one, `E` is the ability as before. Bolts at a terminal gets no terminal effect: `E` stays the ground pound, which only works airborne.
+
+Courier art uses `public/entities.png` through the instanced sprite batch. Its six 32×32 pixel rectangles occupy one horizontal row, in this order: hazard, hazard disabled, payload, payload carried, terminal, terminal used. The fixed rectangle table lives in `src/gl/renderer.ts`; level JSON does not override it. If the atlas cannot load, a console warning is logged and the original solid red/grey, bronze and green/dim-green textures remain the fallback.
 
 Example (from `public/levels/courier-1.json`):
 
@@ -254,10 +256,12 @@ Parallax semantics: the item is drawn with camera position × factor. `1.0` move
 | `id` | yes | Unique key used for selection. Entries missing `id` or `file` are skipped. |
 | `file` | yes | Filename inside `public/levels/`. |
 | `name`, `description`, `author` | no | Fallbacks used when the level JSON lacks the same field (UI-level; the level file's `name`/`description` takes priority). |
-| `music` | no | **Parsed but currently unused** — no code reads it yet; music is always `./background-music.mp3`. |
+| `music` | no | Music URL, used as supplied after trimming (relative URLs resolve against the page). Missing, blank or non-string uses `./background-music.mp3`. |
 | `next` | no | Id of the level the *level complete* screen offers next. Trimmed; blank or non-string is dropped. |
 
 If the manifest is missing/invalid, the game falls back to a single built-in `test-1` entry. The first valid entry is the default level; an unknown id also resolves to the first entry.
+
+Each successful level load selects its manifest music. A new track replaces the loop only after fetching and decoding successfully; failures log a warning and leave the previous track running. Rapid switches cannot install a stale track or stack loops. Audio remains suspended until the first keydown. Music and SFX feed separate gains into a master gain; the volume slider changes the master only. SFX use eight reusable voice slots (oldest voice replaced when full); each playback needs a fresh one-shot Web Audio buffer source.
 
 ### The route: `next`
 

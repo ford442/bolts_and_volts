@@ -1,9 +1,26 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_LEVELS, normalizeLevelManifest, resolveLevelEntry } from '../../src/lib/levelManifest';
+import { DEFAULT_LEVELS, normalizeLevelManifest, resolveLevelEntry, resolveMusicUrl } from '../../src/lib/levelManifest';
 import { resolveNextLevel } from '../../src/game/session';
 
 describe('levelManifest helpers', () => {
+  describe('music', () => {
+    it('defaults missing, blank and non-string music to the background track', () => {
+      expect(resolveMusicUrl()).toBe('./background-music.mp3');
+      for (const music of [undefined, '', '  ', null, 7, ['track.mp3']]) {
+        const [entry] = normalizeLevelManifest({ levels: [{ id: 'a', file: 'a.json', music }] });
+        expect(resolveMusicUrl(entry)).toBe('./background-music.mp3');
+      }
+    });
+
+    it('trims music URLs without transforming their prefixes', () => {
+      for (const music of ['./track.mp3', '/audio/track.mp3', 'audio/track.mp3', 'https://example.com/track.mp3']) {
+        const [entry] = normalizeLevelManifest({ levels: [{ id: 'a', file: 'a.json', music: ` ${music} ` }] });
+        expect(resolveMusicUrl(entry)).toBe(music);
+      }
+    });
+  });
+
   it('falls back to the default level list', () => {
     expect(normalizeLevelManifest(null)).toEqual(DEFAULT_LEVELS);
   });

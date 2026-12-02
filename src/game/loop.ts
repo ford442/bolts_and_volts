@@ -156,6 +156,8 @@ export const startGameLoop = (options: GameLoopOptions): (() => void) => {
       cullDebug,
       entities,
       assets.launchers,
+      frame.abilityState,
+      frame.character,
     );
     options.afterDraw?.(frame);
     schedule();

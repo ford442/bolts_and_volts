@@ -2,7 +2,7 @@ import React, { useRef, useEffect, useState } from 'react';
 import { Renderer, type BackgroundLayer, type DecorLayers } from '../gl/renderer';
 import { loadWasmModule, type Game } from '../wasm/loader';
 import { AudioManager } from '../audio/AudioManager';
-import { DEFAULT_LEVELS, normalizeLevelManifest, resolveLevelEntry, type LevelManifestEntry } from '../lib/levelManifest';
+import { DEFAULT_LEVELS, normalizeLevelManifest, resolveLevelEntry, resolveMusicUrl, type LevelManifestEntry } from '../lib/levelManifest';
 import {
   GRID_STEPS,
   INITIAL_AUTHORING_STATE,
@@ -47,7 +47,6 @@ import backgroundVertexSource from '../gl/shaders/background.vert.glsl?raw';
 
 const WAZZY_SPRITESHEET_URL = './wazzy_spritesheet.png';
 const PLATFORM_TEXTURE_URL = './platform.png';
-const MUSIC_URL = './background-music.mp3';
 // Keys are the sound names the simulation emits (`Game::dispatchEvents` in cpp/src/Game.cpp); `playSfx` ignores unknown names.
 const SFX_URLS: Record<string, string> = {
   jump: './jump.mp3',
@@ -125,7 +124,6 @@ const GameCanvas = () => {
 
     const handleKeyDown = (e: KeyboardEvent) => {
       audioManager.resumeContext();
-      audioManager.playMusic();
 
       // R key: reload current level JSON (great for iterating on map design)
       if (e.code === 'KeyR') {
@@ -195,7 +193,7 @@ const GameCanvas = () => {
     window.addEventListener('keydown', handleKeyDown);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
-      audioManager.stopMusic();
+      audioManager.dispose();
       window.clearTimeout(copyNoteTimerRef.current);
     };
   }, []);
@@ -219,10 +217,11 @@ const GameCanvas = () => {
 
     const initializeAndRun = async () => {
       try {
-        await Promise.all([
-          ...Object.entries(SFX_URLS).map(([name, url]) => audioManager.loadSfx(name, url)),
-          audioManager.loadMusic(MUSIC_URL)
-        ]);
+        await Promise.all(Object.entries(SFX_URLS).map(([name, url]) =>
+          audioManager.loadSfx(name, url).catch((error: unknown) => {
+            console.warn(`Failed to load SFX "${name}"`, error);
+          })
+        ));
 
         const wasmModule = await loadWasmModule();
         if (disposed) return;
@@ -259,6 +258,7 @@ const GameCanvas = () => {
         const [playerTexture, platformTexture] = await Promise.all([
           renderer.loadTexture(WAZZY_SPRITESHEET_URL),
           renderer.loadTexture(PLATFORM_TEXTURE_URL),
+          renderer.loadEntityAtlas(),
         ]);
         // Geometry starts as the level a new Game holds (Game.cpp defaultLevel) and changes only with loadLevel.
         const assets: SceneAssets = {
@@ -327,6 +327,7 @@ const GameCanvas = () => {
               const { coreLevel } = normalized;
               game.loadLevel(coreLevel);
               simLevelIdRef.current = targetLevel.id;
+              void audioManager.playMusic(resolveMusicUrl(targetLevel));
               // loadLevel is a pure reset (spawn, nothing reached). Resume a saved checkpoint on top of it, unless this
               // is a restart, or the level no longer has that checkpoint (edited): then forget it.
               const savedCheckpoint = progressRef.current.checkpoints[targetLevel.id];
