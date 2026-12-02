@@ -1,5 +1,5 @@
 import type { Vec2, Platform } from '../wasm/loader';
-import { AnimState, type FlagBox, type ParticleView, type PlayerAnimation } from '../game/snapshot';
+import { AbilityState, AnimState, type FlagBox, type ParticleView, type PlayerAnimation } from '../game/snapshot';
 import { VIEW_WORLD_WIDTH, gridLineIndices, type AuthoringOverlay } from '../lib/authoring';
 import type { CanvasSize } from '../lib/canvasSize';
 import { INSTANCE_BYTES, SpriteBatch, newSpriteInstance, type SpriteInstance } from './spriteBatch';
@@ -127,21 +127,41 @@ function createWebGL2Context(canvas: HTMLCanvasElement): WebGL2RenderingContext 
   return canvas.getContext('webgl2', { ...CONTEXT_ATTRIBUTES, desynchronized: false });
 }
 
-const animationMap = {
+export const animationMap = {
   idle: { row: 0, frames: 2, frameSize: { x: 64, y: 64 } },
   run: { row: 1, frames: 4, frameSize: { x: 64, y: 64 } },
   jump: { row: 2, frames: 1, frameSize: { x: 64, y: 64 } },
+  fall: { row: 3, frames: 1, frameSize: { x: 64, y: 64 } },
+  pound: { row: 4, frames: 1, frameSize: { x: 64, y: 64 } },
+  hover: { row: 5, frames: 1, frameSize: { x: 64, y: 64 } },
 };
 
-/** Spritesheet row for a simulation `AnimState`. Fall reuses the jump row until it gets its own art. */
-const animationForState = (state: number) => {
-  switch (state) {
-    case AnimState.Run: return animationMap.run;
-    case AnimState.Jump:
-    case AnimState.Fall: return animationMap.jump;
-    default: return animationMap.idle;
+/** Simulation-owned ability/state selection. Legacy three-row sheets reuse jump for missing aerial art. */
+export const animationForState = (state: number, abilityState: number = AbilityState.Ready, character = 0, textureHeight = Infinity) => {
+  let animation;
+  if (abilityState === AbilityState.Active) {
+    animation = character === 1 ? animationMap.hover : animationMap.pound;
+  } else {
+    switch (state) {
+      case AnimState.Run: animation = animationMap.run; break;
+      case AnimState.Jump: animation = animationMap.jump; break;
+      case AnimState.Fall: animation = animationMap.fall; break;
+      default: animation = animationMap.idle;
+    }
   }
+  return (animation.row + 1) * animation.frameSize.y <= textureHeight ? animation : animationMap.jump;
 };
+
+/** Fixed top-left pixel rectangles in entities.png (six 32px tiles, left to right). */
+export const ENTITY_ATLAS_RECTS = {
+  hazard: { x: 0, y: 0, width: 32, height: 32 },
+  hazardOff: { x: 32, y: 0, width: 32, height: 32 },
+  payload: { x: 64, y: 0, width: 32, height: 32 },
+  payloadCarried: { x: 96, y: 0, width: 32, height: 32 },
+  terminal: { x: 128, y: 0, width: 32, height: 32 },
+  terminalUsed: { x: 160, y: 0, width: 32, height: 32 },
+} as const;
+type EntityAtlasState = keyof typeof ENTITY_ATLAS_RECTS;
 
 /** What `onContextChange` listeners hear. While lost, every GL call is a no-op: callers should stop drawing. */
 export type ContextStatus = 'lost' | 'restored';
@@ -190,7 +210,8 @@ export class Renderer {
   private debugGreenTexture: TextureObject;
   private whiteTexture: TextureObject;
   private debugCyanTexture: TextureObject; // goal visualization (playability win)
-  // First art for the courier entities: flat tinted quads (one 1x1 texture per state).
+  private entityAtlas: TextureObject | null = null;
+  // Solid fallbacks remain available if the optional atlas cannot be loaded.
   private entityTextures: {
     hazard: TextureObject;
     hazardOff: TextureObject;
@@ -445,6 +466,19 @@ export class Renderer {
 
   private untilRestored(): Promise<void> {
     return new Promise((resolve) => this.restoreWaiters.push(resolve));
+  }
+
+  public async loadEntityAtlas(url = './entities.png', logPrefix = '[Bolts & Volts]'): Promise<void> {
+    try {
+      const texture = await this.loadTexture(url, { pixelated: true });
+      if (Object.values(ENTITY_ATLAS_RECTS).some((rect) => rect.x + rect.width > texture.width || rect.y + rect.height > texture.height)) {
+        throw new Error('Entity atlas does not contain all six 32px tiles');
+      }
+      this.entityAtlas = texture;
+    } catch (error) {
+      this.entityAtlas = null;
+      console.warn(`${logPrefix} Failed to load entity atlas "${url}"`, error);
+    }
   }
 
   public async loadTexture(url: string, options: TextureLoadOptions = {}): Promise<TextureObject> {
@@ -717,6 +751,8 @@ export class Renderer {
     cullDebug: boolean = false,
     entities: SceneEntities = NO_ENTITIES,
     launchers: Platform[] = [],
+    abilityState: number = AbilityState.Ready,
+    character = 0,
   ) {
     const stats = (this.cullStats = emptyCullStats());
     this.drawStats = { drawCalls: 0, instances: 0 };
@@ -767,16 +803,23 @@ export class Renderer {
       if (this.pushBox(goal.position, goal.size, this.debugCyanTexture, 1, cullRect)) stats.goals.drawn++;
     }
 
-    // Launchers, terminals and hazards: triggers, drawn like goals (over platforms, under the player). Disabled
-    // hazards and used terminals stay visible but faded, so the player can see what the terminal did.
+    // Launchers, terminals and hazards are triggers: over platforms, under the player.
     const entityTextures = this.entityTextures;
     stats.entities.total = entities.hazards.length + entities.payloads.length + entities.terminals.length + launchers.length;
-    const drawEntity = (box: Platform, texture: TextureObject, alpha: number) => {
-      if (this.pushBox(box.position, box.size, texture, alpha, cullRect)) stats.entities.drawn++;
+    const drawEntity = (box: Platform, fallback: TextureObject, alpha: number, state?: EntityAtlasState) => {
+      const texture = state && this.entityAtlas ? this.entityAtlas : fallback;
+      const s = this.spriteAt(box.position.x, box.position.y, box.size.x, box.size.y, texture);
+      s.alpha = alpha;
+      if (state && this.entityAtlas) {
+        const rect = ENTITY_ATLAS_RECTS[state];
+        s.frameX = rect.x; s.frameY = rect.y;
+        s.frameW = rect.width; s.frameH = rect.height;
+      }
+      if (batch.pushIfVisible(texture, s, cullRect)) stats.entities.drawn++;
     };
     for (const launcher of launchers) drawEntity(launcher, entityTextures.launcher, 1);
-    for (const terminal of entities.terminals) drawEntity(terminal, terminal.flag ? entityTextures.terminalUsed : entityTextures.terminal, 1);
-    for (const hazard of entities.hazards) drawEntity(hazard, hazard.flag ? entityTextures.hazard : entityTextures.hazardOff, 1);
+    for (const terminal of entities.terminals) drawEntity(terminal, terminal.flag ? entityTextures.terminalUsed : entityTextures.terminal, 1, terminal.flag ? 'terminalUsed' : 'terminal');
+    for (const hazard of entities.hazards) drawEntity(hazard, hazard.flag ? entityTextures.hazard : entityTextures.hazardOff, 1, hazard.flag ? 'hazard' : 'hazardOff');
 
     // compute nearest platform top under the player horizontally (renderer-level)
     let nearestTop: number | null = null;
@@ -799,7 +842,7 @@ export class Renderer {
     const dimAlpha = authoring?.strongOutlines === true ? AUTHORING_DIM_ALPHA : 1;
 
     if (playerTexture && playerAnim) {
-      const animData = animationForState(playerAnim.state);
+      const animData = animationForState(playerAnim.state, abilityState, character, playerTexture.height);
       const frame = playerAnim.frame % animData.frames;
       const frameCoord = { x: frame * animData.frameSize.x, y: animData.row * animData.frameSize.y };
       // visualYOffset nudges the sprite down to sit on the platform. The tint is this instance's own, so nothing
@@ -817,7 +860,7 @@ export class Renderer {
     }
 
     // The payload goes over the player: when carried it sits on top of the collision box.
-    for (const payload of entities.payloads) drawEntity(payload, entityTextures.payload, dimAlpha);
+    for (const payload of entities.payloads) drawEntity(payload, entityTextures.payload, dimAlpha, payload.flag ? 'payloadCarried' : 'payload');
 
     stats.particles.total = particles.length;
     for (const p of particles) {

@@ -132,8 +132,26 @@ describe('startGameLoop and WebGL context loss', () => {
       ...extra,
     } as unknown as GameLoopOptions;
     const stop = startGameLoop(options);
-    return { renderer, game, emit, stop, listeners };
+    return { renderer, game, emit, stop, listeners, heap };
   };
+
+  it('passes the snapshot animation frame, ability and character directly to the renderer', () => {
+    const { renderer, heap, stop } = setup();
+    const draw = vi.fn();
+    renderer.drawScene = draw;
+    heap[FRAME.ANIM_STATE] = 3;
+    heap[FRAME.ANIM_FRAME] = 7;
+    heap[FRAME.ABILITY_STATE] = 1;
+    heap[FRAME.CHARACTER] = 1;
+    frame(0);
+    expect(draw.mock.calls[0][10]).toEqual({ state: 3, frame: 7, facingLeft: false });
+    expect(draw.mock.calls[0].slice(17)).toEqual([1, 1]);
+    heap[FRAME.ABILITY_STATE] = 2;
+    heap[FRAME.CHARACTER] = 0;
+    frame(1000 / 60);
+    expect(draw.mock.calls[1].slice(17)).toEqual([2, 0]);
+    stop();
+  });
 
   it('stops drawing and ticking while the context is lost, and resumes on restore without replaying the gap', () => {
     const { renderer, game, emit, stop, listeners } = setup();

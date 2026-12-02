@@ -16,6 +16,9 @@ export const DEFAULT_LEVELS: LevelManifestEntry[] = [
   { id: 'test-1', file: 'test-1.json', name: 'Voltage Valley - First Steps' },
 ];
 
+export const resolveMusicUrl = (entry?: LevelManifestEntry): string =>
+  typeof entry?.music === 'string' && entry.music.trim() ? entry.music.trim() : './background-music.mp3';
+
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 
 const isString = (value: unknown): value is string => typeof value === 'string';

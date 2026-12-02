@@ -18,7 +18,7 @@
 
 - Improve level-select UX (menu panel + keyboard shortcuts).
 - Add level chaining semantics in manifest (explicit `next`).
-- Support per-level music overrides from manifest/level metadata.
+- ~~Support per-level music overrides from manifest.~~ Done: a manifest `music` URL replaces the looping track after successful loading, with separate music/SFX gains under the master slider.
 
 ## 3) Gameplay Polish
 

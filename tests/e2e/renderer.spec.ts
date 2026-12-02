@@ -12,6 +12,7 @@ type Rig = {
     getDrawStats(): { drawCalls: number; instances: number };
     isContextLost(): boolean;
     onContextChange(listener: (status: 'lost' | 'restored') => void): () => void;
+    loadEntityAtlas(url?: string, logPrefix?: string): Promise<void>;
   };
   canvas: HTMLCanvasElement;
   gl: WebGL2RenderingContext;
@@ -23,7 +24,15 @@ type Rig = {
   draw(opts: {
     goals?: unknown[];
     platforms?: unknown[];
-    player?: { tint: [number, number, number, number]; color?: 'white' | 'red' };
+    player?: {
+      tint: [number, number, number, number];
+      color?: 'white' | 'red';
+      sheet?: 'legacy' | 'full';
+      state?: number;
+      frame?: number;
+      abilityState?: number;
+      character?: number;
+    };
     whitePlatforms?: boolean;
     /** Hazards / payload / terminals, as `drawScene`'s `entities` (`{ position, size, flag }` boxes). */
     entities?: { hazards?: unknown[]; payloads?: unknown[]; terminals?: unknown[] };
@@ -58,13 +67,32 @@ async function createRig(page: Page) {
     };
     const white = await swatch('#fff');
     const red = await swatch('#f00');
+    const sheet = async (rows: number) => {
+      const c = document.createElement('canvas');
+      c.width = 256; c.height = rows * 64;
+      const ctx = c.getContext('2d')!;
+      const colors = ['#ff0000', '#00ff00', '#0000ff', '#ffff00', '#ff00ff', '#00ffff'];
+      for (let row = 0; row < rows; row++) {
+        ctx.fillStyle = colors[row];
+        ctx.fillRect(0, row * 64, 256, 64);
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(3 * 64, 64, 64, 64); // run frame 3, selected from the sim rather than a JS clock
+      return renderer.loadTexture(c.toDataURL('image/png'));
+    };
+    const legacySheet = await sheet(3);
+    const fullSheet = await sheet(6);
     const draw: Rig['draw'] = (opts) => {
+      const playerTexture = opts.player?.sheet
+        ? (opts.player.sheet === 'full' ? fullSheet : legacySheet)
+        : (opts.player?.color === 'red' ? red : white);
       renderer.drawScene(
         { x: 0, y: 0 }, { x: 0, y: 0 }, { x: 1, y: 1 },
-        (opts.platforms ?? []) as never[], [], opts.player ? (opts.player.color === 'red' ? red : white) : null, opts.whitePlatforms ? white : null, [],
-        { distant: [], mid: [], foreground: [] }, [], opts.player ? { state: 0, frame: 0, facingLeft: false } : null,
+        (opts.platforms ?? []) as never[], [], opts.player ? playerTexture : null, opts.whitePlatforms ? white : null, [],
+        { distant: [], mid: [], foreground: [] }, [], opts.player ? { state: opts.player.state ?? 0, frame: opts.player.frame ?? 0, facingLeft: false } : null,
         (opts.goals ?? []) as never[], opts.player?.tint, null, false,
-        { hazards: [], payloads: [], terminals: [], ...opts.entities } as never
+        { hazards: [], payloads: [], terminals: [], ...opts.entities } as never, [],
+        opts.player?.abilityState, opts.player?.character,
       );
       // The drawing buffer is only valid until the end of the task, so read it back right away.
       const pixels = new Uint8Array(canvas.width * canvas.height * 4);
@@ -262,6 +290,31 @@ test('a tint multiplies the sample, and desaturate swaps its own hue for the tin
   close(px.recoloured, [76, 59, 34]); // 0.299 * (1.0, 0.78, 0.45) * 255
 });
 
+test('player UVs select fall and active ability rows on tall sheets, jump on legacy sheets, and keep the sim frame', async ({ page }) => {
+  await createRig(page);
+  const pixels = await page.evaluate(() => {
+    const rig = window.__rig!;
+    const at = (sheet: 'legacy' | 'full', state: number, abilityState = 0, character = 0, frame = 0) => {
+      const result = rig.draw({ player: { tint: [1, 1, 1, 0], sheet, state, abilityState, character, frame } });
+      const i = ((result.height >> 1) * result.width + (result.width >> 1)) * 4;
+      return result.pixels.slice(i, i + 3);
+    };
+    return {
+      idle: at('full', 0), run: at('full', 1), runFrame3: at('full', 1, 0, 0, 3),
+      jump: at('full', 2), fall: at('full', 3),
+      pound: at('full', 3, 1, 0), hover: at('full', 2, 1, 1),
+      cooldown: at('full', 3, 2, 1),
+      legacyFall: at('legacy', 3), legacyPound: at('legacy', 3, 1, 0), legacyHover: at('legacy', 2, 1, 1),
+    };
+  });
+  expect(pixels).toEqual({
+    idle: [255, 0, 0], run: [0, 255, 0], runFrame3: [255, 255, 255],
+    jump: [0, 0, 255], fall: [255, 255, 0],
+    pound: [255, 0, 255], hover: [0, 255, 255], cooldown: [255, 255, 0],
+    legacyFall: [0, 0, 255], legacyPound: [0, 0, 255], legacyHover: [0, 0, 255],
+  });
+});
+
 test('hazards, terminals and the payload draw as flat quads, faded once switched off, the payload over the player', async ({ page }) => {
   await createRig(page);
   const px = await page.evaluate(() => {
@@ -294,6 +347,72 @@ test('hazards, terminals and the payload draw as flat quads, faded once switched
   expect(px.offStats).toEqual({ drawn: 2, total: 3 }); // the hazard at x = 40 is culled
 });
 
+test('entity atlas selects all six original pixel-art states without inheriting the player tint', async ({ page }) => {
+  await createRig(page);
+  const px = await page.evaluate(async () => {
+    const rig = window.__rig!;
+    await rig.renderer.loadEntityAtlas('/entities.png');
+    const box = (x: number, flag: boolean) => ({ position: { x, y: 0 }, size: { x: 1, y: 1 }, flag });
+    const at = (frame: Frame, worldX: number, dx = 0, dy = 0) => {
+      const i = (((frame.height >> 1) + dy) * frame.width + (frame.width >> 1) + worldX * 32 + dx) * 4;
+      return frame.pixels.slice(i, i + 3);
+    };
+    const draw = (flag: boolean) => rig.draw({
+      player: { tint: [1, 0.3, 0.2, 1] },
+      entities: { hazards: [box(-3, flag)], payloads: [box(0, flag)], terminals: [box(3, flag)] },
+    });
+    const first = draw(false);
+    const second = draw(true);
+    return {
+      hazardOff: at(first, -3), payload: at(first, 0), terminal: at(first, 3),
+      hazard: at(second, -3), carried: at(second, 0), used: at(second, 3),
+      hazardEye: at(second, -3, -6, -1),
+      hazardCorner: at(second, -3, -15, -15),
+      stats: rig.renderer.getCullStats().entities,
+    };
+  });
+  // These are opaque, recognizable texels in the original PNG, not the old fallback quad colours.
+  expect(px.hazard).toEqual([214, 59, 48]);
+  expect(px.hazardOff).toEqual([98, 108, 122]);
+  expect(px.payload).toEqual([255, 195, 66]);
+  expect(px.carried).toEqual([92, 226, 240]);
+  expect(px.terminal).toEqual([70, 230, 128]);
+  expect(px.used).toEqual([46, 104, 92]);
+  expect(px.hazardEye).toEqual([255, 214, 76]);
+  for (const channel of px.hazardCorner) expect(Math.abs(channel - 25.5)).toBeLessThanOrEqual(1);
+  expect(px.stats).toEqual({ drawn: 3, total: 3 });
+});
+
+test('a forced missing entity image warns and keeps the solid courier fallback', async ({ page }) => {
+  await createRig(page);
+  await page.route('**/entities-missing.png', (route) => route.abort());
+  const warnings: string[] = [];
+  page.on('console', (message) => { if (message.type() === 'warning') warnings.push(message.text()); });
+  const px = await page.evaluate(async () => {
+    const rig = window.__rig!;
+    await rig.renderer.loadEntityAtlas('./entities-missing.png', '[atlas-test]');
+    const box = (x: number, flag: boolean) => ({ position: { x, y: 0 }, size: { x: 1, y: 1 }, flag });
+    const sample = (flag: boolean) => {
+      const frame = rig.draw({ entities: { hazards: [box(-3, flag)], payloads: [box(0, flag)], terminals: [box(3, flag)] } });
+      return [-3, 0, 3].map((x) => {
+        const i = ((frame.height >> 1) * frame.width + (frame.width >> 1) + x * 32) * 4;
+        return frame.pixels.slice(i, i + 3);
+      });
+    };
+    return { ready: sample(false), switched: sample(true) };
+  });
+  expect(warnings.some((message) => message.includes('[atlas-test] Failed to load entity atlas "./entities-missing.png"'))).toBe(true);
+  const close = (actual: number[], expected: number[]) => {
+    for (let i = 0; i < 3; i++) expect(Math.abs(actual[i] - expected[i])).toBeLessThanOrEqual(3);
+  };
+  close(px.ready[0], [65, 65, 65]);
+  close(px.ready[1], [215, 155, 70]);
+  close(px.ready[2], [66, 215, 111]);
+  close(px.switched[0], [233, 66, 39]);
+  close(px.switched[1], [215, 155, 70]);
+  close(px.switched[2], [44, 77, 61]);
+});
+
 test('sprites sharing a texture draw as one instanced call; a texture change starts the next, culled sprites add none', async ({ page }) => {
   await createRig(page);
   const result = await page.evaluate(() => {
@@ -320,17 +439,19 @@ test('after a context loss and restore, the same renderer draws the same frame a
   await createRig(page);
   const result = await page.evaluate(async () => {
     const rig = window.__rig!;
+    await rig.renderer.loadEntityAtlas('/entities.png');
     const scene = {
       player: { tint: [1.0, 0.78, 0.45, 1.0] as [number, number, number, number] }, // white loaded image, warm tint
       platforms: [{ position: { x: 3, y: 0 }, size: { x: 1, y: 1 } }],
       whitePlatforms: true,
       goals: [{ position: { x: -3, y: 0 }, size: { x: 1, y: 1 } }],
+      entities: { hazards: [{ position: { x: 1.5, y: 0 }, size: { x: 1, y: 1 }, flag: true }] },
     };
     const at = (frame: Frame, worldX: number) => {
       const i = ((frame.height >> 1) * frame.width + (frame.width >> 1) + Math.round(worldX * 32)) * 4;
       return [frame.pixels[i], frame.pixels[i + 1], frame.pixels[i + 2]];
     };
-    const sample = (frame: Frame) => ({ player: at(frame, 0), platform: at(frame, 3), goal: at(frame, -3) });
+    const sample = (frame: Frame) => ({ player: at(frame, 0), platform: at(frame, 3), goal: at(frame, -3), hazard: at(frame, 1.5) });
     const before = sample(rig.draw(scene));
 
     const ext = rig.gl.getExtension('WEBGL_lose_context')!;
@@ -368,4 +489,6 @@ test('after a context loss and restore, the same renderer draws the same frame a
   close(result.after.player, result.before.player); // the loaded image texture was uploaded again
   close(result.after.platform, result.before.platform);
   close(result.after.goal, result.before.goal); // solid textures too
+  close(result.before.hazard, [214, 59, 48]);
+  close(result.after.hazard, result.before.hazard); // atlas texture and fixed UVs survive restoration
 });
