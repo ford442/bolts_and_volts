@@ -7,7 +7,7 @@
     "dev": "npm run build:wasm:debug && vite",
     "build:wasm": "sh ./scripts/with-emsdk.sh em++ @cpp/emscripten-common.response @cpp/emscripten-release.response",
     "build:wasm:debug": "sh ./scripts/with-emsdk.sh em++ @cpp/emscripten-common.response @cpp/emscripten-debug.response",
-    "build": "npm run build:wasm && tsc && vite build",
+    "build": "npm run build:wasm && tsc -b && vite build",
     "build_colab": "EMSDK_PATH=/content/build_space/emsdk npm run build",
     "lint": "eslint . --max-warnings 0",
     "lint:fix": "eslint . --fix",
@@ -23,6 +23,8 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.30.1",
+    "@playwright/test": "^1.55.1",
+    "@types/node": "^22.20.7",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
     "@vitejs/plugin-react": "^4.6.0",
@@ -30,10 +32,9 @@
     "eslint-plugin-react-hooks": "^5.2.0",
     "eslint-plugin-react-refresh": "^0.4.20",
     "globals": "^16.3.0",
-    "@playwright/test": "^1.55.1",
-    "vitest": "^3.2.4",
     "typescript": "~5.8.3",
     "typescript-eslint": "^8.35.1",
-    "vite": "^7.0.4"
+    "vite": "^7.0.4",
+    "vitest": "^3.2.4"
   }
 }

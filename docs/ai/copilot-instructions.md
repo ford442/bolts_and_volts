@@ -1,5 +1,4 @@
-# copilot-instructions.md (redirect)
+# Copilot instructions
 
-Primary file: [`/.github/copilot-instructions.md`](../../.github/copilot-instructions.md)
-
-This mirror exists so contributors can find AI docs under `docs/ai/`.
+See the shared [agent guide](../../AGENTS.md) and the
+[Copilot tool entry point](../../.github/copilot-instructions.md).
