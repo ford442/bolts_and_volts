@@ -145,6 +145,26 @@ describe('AudioManager', () => {
     expect(context.sources[0].onended).toBeNull();
   });
 
+  it('loads a bank of sounds side by side and reports the ones that failed, without rejecting', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    fetchMock.mockImplementation(async (input) => response(!String(input).includes('missing')));
+    const result = await manager.loadSfxBank({ jump: './jump.mp3', land: './missing-land.mp3', hover: './hover.mp3' });
+    expect(result).toEqual({ failed: ['land'] });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(warn).toHaveBeenCalledOnce();
+    // The ones that arrived play; the one that did not stays silent.
+    await manager.playSfx('jump');
+    await manager.playSfx('land');
+    expect(context.sources).toHaveLength(1);
+  });
+
+  it('survives a network error in a bank, and an empty bank', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
+    expect(await manager.loadSfxBank({ jump: './jump.mp3' })).toEqual({ failed: ['jump'] });
+    expect(await manager.loadSfxBank({})).toEqual({ failed: [] });
+  });
+
   it('rejects unsuccessful SFX loads without creating a playable voice', async () => {
     fetchMock.mockResolvedValueOnce(response(false));
     await expect(manager.loadSfx('jump', './jump.mp3')).rejects.toThrow('404');

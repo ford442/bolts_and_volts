@@ -2,11 +2,6 @@ import { expect, test, type Page } from '@playwright/test';
 import { PROGRESS_KEY } from '../../src/game/session';
 import { routeWasmStub } from './wasmStub';
 
-type StubHooks = { updates: number; restored: number[]; completeLevel: () => void; reachCheckpoint: (index: number) => void };
-declare global {
-  interface Window { __stub: StubHooks }
-}
-
 // a -> b ends the route; c names a level that is not in the manifest.
 const MANIFEST = {
   levels: [

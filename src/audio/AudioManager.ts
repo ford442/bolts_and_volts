@@ -38,6 +38,23 @@ export class AudioManager {
     if (!this.disposed) this.sfxBuffers.set(name, audioBuffer);
   }
 
+  /**
+   * Load every sound in `urls` side by side. One that fails to fetch or decode does not stop the rest (or the caller):
+   * it is reported in `failed` and `playSfx` stays silent for that name. Never rejects.
+   */
+  async loadSfxBank(urls: Readonly<Record<string, string>>): Promise<{ failed: string[] }> {
+    const entries = Object.entries(urls);
+    const results = await Promise.allSettled(entries.map(([name, url]) => this.loadSfx(name, url)));
+    const failed: string[] = [];
+    results.forEach((result, index) => {
+      if (result.status === 'fulfilled') return;
+      const [name, url] = entries[index];
+      failed.push(name);
+      if (!this.disposed) console.warn(`Failed to load SFX "${name}" (${url})`, result.reason);
+    });
+    return { failed };
+  }
+
   playSfx(name: string) {
     const buffer = this.sfxBuffers.get(name);
     if (!buffer || this.disposed || this.audioContext.state !== 'running') return;
