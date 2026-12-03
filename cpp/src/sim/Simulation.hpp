@@ -27,6 +27,10 @@ struct LevelSpec {
     std::vector<Platform> goals;
     std::vector<Platform> checkpoints;  // triggers: entering one makes its centre the respawn point
     std::optional<LevelBounds> bounds;  // clamps the camera centre
+    // World y of the kill plane: a player whose whole body is below it respawns. Absent (or not finite): derived,
+    // Physics::KILL_MARGIN under bounds.min.y, else under the lowest platform (patrol paths included). A level with
+    // neither has none.
+    std::optional<float> killY;
     CameraTuning camera;
     // Runtime fields (enabled, direction, carried, origin, used) are reset by Simulation::loadLevel.
     std::vector<Hazard> hazards;
@@ -68,7 +72,7 @@ public:
     // vertical move + resolve (sets grounded and the platform stood on, subdivided for fast moves), horizontal move +
     // resolve, moving platforms (each moves along its patrol and carries a rider standing on it, or pushes the player
     // it runs into; substepped), launcher overlap (replaces the velocity), landing and coyote bookkeeping, hazard
-    // patrol + hazard overlap (respawn), checkpoints, payload pickup/carry, animation, camera, goals.
+    // patrol + hazard overlap and the kill plane (respawn), checkpoints, payload pickup/carry, animation, camera, goals.
     // Launchers run after collision so a pad fires from a resolved position, and before hazards so a pad and a
     // hazard in the same box have a defined winner: the launch happens, then the hazard still respawns the player
     // if they still overlap.
@@ -100,6 +104,7 @@ public:
     const std::vector<Terminal>& terminals() const { return terminals_; }
     const std::vector<Launcher>& launchers() const { return launchers_; }
     const Vec2& respawnPoint() const { return respawnPoint_; }
+    std::optional<float> killY() const { return killY_; }  // the kill plane in force (explicit or derived), if any
     float coyoteTimer() const { return coyoteTimer_; }
     CharacterType character() const { return character_; }
     AbilityState abilityState() const { return abilityState_; }
@@ -141,6 +146,7 @@ private:
     bool tryUseTerminal();
     void moveHazards(float dt);
     bool touchingHazard() const;
+    bool fellOutOfLevel() const;
     void respawn();
     void updatePayload();
 
@@ -148,6 +154,7 @@ private:
     Vec2 camera_{0.0f, 0.0f};
     CameraTuning cameraTuning_;
     std::optional<LevelBounds> bounds_;
+    std::optional<float> killY_;
 
     std::vector<Platform> platforms_;
     PlatformGrid platformGrid_;       // broadphase over the static platforms_, built in loadLevel (movers left out)

@@ -193,6 +193,10 @@ void Game::loadLevel(const val& level) {
         }
     }
 
+    // Optional kill plane; without a finite number the simulation derives one from the bounds or the platforms.
+    float killY = 0.0f;
+    if (readFiniteNumber(level, "killY", killY)) spec.killY = killY;
+
     // Optional camera tuning (backward compatible: default is X-only follow)
     if (hasField(level, "camera")) {
         const val camera = level["camera"];

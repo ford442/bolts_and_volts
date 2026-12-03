@@ -29,7 +29,7 @@ const isRecord = (value: unknown): value is JsonRecord =>
 const isFiniteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 
 const TOP_LEVEL_KEYS = [
-  'name', 'description', 'author', 'spawn', 'bounds', 'camera', 'platforms', 'goals', 'checkpoints',
+  'name', 'description', 'author', 'spawn', 'bounds', 'killY', 'camera', 'platforms', 'goals', 'checkpoints',
   'hazards', 'payload', 'terminals', 'launchers', 'backgroundLayers', 'decor',
 ];
 const PLATFORM_KEYS = ['position', 'size', 'visual', 'oneWay', 'patrol', 'label'];
@@ -203,6 +203,12 @@ export const validateLevel = (level: unknown): LevelIssue[] => {
     bounds !== null && (point.x < bounds.min.x || point.x > bounds.max.x || point.y < bounds.min.y || point.y > bounds.max.y);
   if (spawn && outsideBounds(spawn)) {
     add('warning', 'spawn', 'a point inside bounds', `(${spawn.x}, ${spawn.y}) outside bounds`, 'player starts outside the camera clamp area');
+  }
+
+  // --- killY (optional) ---
+  const killY = checkOptionalNumber('killY', level.killY, 'ignored, derived from bounds or the lowest platform');
+  if (killY !== undefined && spawn && spawn.y < killY) {
+    add('warning', 'killY', 'a height below spawn.y', `killY ${killY}, spawn.y ${spawn.y}`, 'the spawn is past the kill plane, so falling out never respawns the player');
   }
 
   // --- camera ---

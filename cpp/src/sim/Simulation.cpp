@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <utility>
 
 namespace {
@@ -38,6 +39,26 @@ Vec2 pointOnPath(const Mover& mover) {
 }
 
 bool isFinite(const Vec2& v) { return std::isfinite(v.x) && std::isfinite(v.y); }
+
+// The kill plane for a level: its explicit `killY`, else a margin under the camera bounds, else a margin under the
+// lowest platform edge (a mover counts at the lower end of its path). No bounds and no platforms: none.
+std::optional<float> deriveKillY(const LevelSpec& level, const std::vector<Platform>& platforms,
+                                 const std::vector<Mover>& movers) {
+    if (level.killY && std::isfinite(*level.killY)) return level.killY;
+    if (level.bounds && std::isfinite(level.bounds->min.y)) return level.bounds->min.y - Physics::KILL_MARGIN;
+    float lowest = std::numeric_limits<float>::infinity();
+    for (const Platform& platform : platforms) {
+        const float bottom = platform.position.y - platform.size.y * 0.5f;
+        if (std::isfinite(bottom)) lowest = std::min(lowest, bottom);
+    }
+    for (const Mover& mover : movers) {
+        const float halfHeight = platforms[static_cast<std::size_t>(mover.platform)].size.y * 0.5f;
+        const float bottom = std::min(mover.from.y, mover.to.y) - halfHeight;
+        if (std::isfinite(bottom)) lowest = std::min(lowest, bottom);
+    }
+    if (!std::isfinite(lowest)) return std::nullopt;
+    return lowest - Physics::KILL_MARGIN;
+}
 
 float cooldownFor(CharacterType character) {
     return character == CharacterType::Bolts
@@ -84,6 +105,7 @@ void Simulation::loadLevel(const LevelSpec& level) {
     checkpointInside_.assign(checkpoints_.size(), false);
     activeCheckpoint_ = -1;
     bounds_ = level.bounds;
+    killY_ = deriveKillY(level, platforms_, movers_);
     cameraTuning_ = level.camera;
     cameraTuning_.verticalDeadzone = std::max(0.0f, cameraTuning_.verticalDeadzone);
 
@@ -197,7 +219,12 @@ void Simulation::update(float deltaTime) {
     updateLaunchers();
     updateGroundState(wasGrounded, dt);
     moveHazards(dt);
-    if (touchingHazard()) respawn();
+    if (touchingHazard()) {
+        respawn();
+    } else if (fellOutOfLevel()) {
+        respawn();
+        snapCamera();  // the camera followed the fall: start from the respawn point instead of sweeping back up
+    }
     updateCheckpoints();
     updatePayload();
     updateAnimation(dt);
@@ -292,7 +319,16 @@ bool Simulation::tryBufferedJump() {
 void Simulation::applyHorizontalAcceleration(float dt) {
     const float maxSpeed = moveSpeed();
     float& vx = player_.velocity.x;
+    const float decel = (player_.grounded ? Physics::GROUND_DECEL : Physics::AIR_DECEL) * dt;
     if (std::abs(targetVelocityX_) > 0.01f) {
+        if (std::abs(vx) > maxSpeed && vx * targetVelocityX_ > 0.0f) {
+            // Over move speed in the held direction (a launch, mostly): input adds nothing, but must not throw the
+            // momentum away either. It bleeds at the same friction as letting go would, down to move speed and no further.
+            vx = std::copysign(std::max(maxSpeed, std::abs(vx) - decel), vx);
+            return;
+        }
+        // No clamp: this moves vx towards a target within +-maxSpeed without overshooting it, so a body inside the
+        // limit stays inside, and one over it (pushing the other way) brakes at the acceleration rate.
         const float accel = player_.grounded ? Physics::GROUND_ACCEL : Physics::AIR_ACCEL;
         const float diff = targetVelocityX_ - vx;
         const float change = accel * dt;
@@ -301,14 +337,11 @@ void Simulation::applyHorizontalAcceleration(float dt) {
         } else {
             vx += (diff > 0.0f ? change : -change);
         }
-        vx = std::max(-maxSpeed, std::min(maxSpeed, vx));
     } else {
-        const float decel = player_.grounded ? Physics::GROUND_DECEL : Physics::AIR_DECEL;
-        const float change = decel * dt;
-        if (std::abs(vx) < change) {
+        if (std::abs(vx) < decel) {
             vx = 0.0f;
         } else {
-            vx -= (vx > 0.0f ? change : -change);
+            vx -= (vx > 0.0f ? decel : -decel);
         }
     }
 }
@@ -348,6 +381,8 @@ void Simulation::applyGravity(float dt) {
     }
     // Also applied while grounded: the small step down is what re-detects the floor (or its absence) each tick.
     player_.velocity.y += Physics::GRAVITY * gravityMult * dt;
+    // Without this a fall off the map keeps accelerating (-220 u/s after 10 s) and the substep count grows with it.
+    player_.velocity.y = std::max(player_.velocity.y, Physics::TERMINAL_FALL_SPEED);
 }
 
 void Simulation::moveVertical(float dt) {
@@ -743,6 +778,14 @@ bool Simulation::touchingHazard() const {
         if (hazard.enabled && boxesOverlap(player_.position, player_.size, hazard.position, hazard.size, 0.0f)) return true;
     }
     return false;
+}
+
+// The whole body is below the kill plane. A respawn point that is itself past the plane (a bad `killY`) never counts as
+// falling out: respawning there would just repeat every tick.
+bool Simulation::fellOutOfLevel() const {
+    if (!killY_) return false;
+    const float halfHeight = player_.size.y * 0.5f;
+    return player_.position.y + halfHeight < *killY_ && respawnPoint_.y + halfHeight >= *killY_;
 }
 
 // Back to the respawn point (the level spawn, or the latest checkpoint), at rest, with the payload on its pad. Hazards,

@@ -49,10 +49,10 @@ float topOf(const Platform& p) { return p.position.y + p.size.y * 0.5f; }
 
 float feet(const Simulation& sim) { return sim.player().position.y - sim.player().size.y * 0.5f; }
 
-// Gravity for one tick that is not hovering, per the apex rule in Types.hpp.
+// Change in vy over one tick that is not hovering: the apex rule in Types.hpp, then the terminal fall speed.
 float plainGravityStep(float vyBefore) {
     const float mult = std::abs(vyBefore) < Physics::APEX_VELOCITY_THRESHOLD ? Physics::APEX_GRAVITY_MULT : 1.0f;
-    return Physics::GRAVITY * mult * DT;
+    return std::max(vyBefore + Physics::GRAVITY * mult * DT, Physics::TERMINAL_FALL_SPEED) - vyBefore;
 }
 
 // A 40-wide floor, 0.2 thick, top at y = 0.1. Default spawn is 0.1 above it.
@@ -1475,4 +1475,253 @@ TEST_CASE("a rider who also stands on a static platform is not dragged sideways 
     }
     CHECK(sim.player().position.x == -0.2f);
     CHECK(sim.platforms()[0].position.x > 2.0f);
+}
+
+// --- Kill plane and terminal fall speed ---------------------------------------------------------------------------
+
+namespace {
+
+// A ledge spanning x in [-5, 5] (top 0.1) with camera bounds down to y = -8, like test-1's gaps: walking right falls off.
+LevelSpec ledgeLevel() {
+    LevelSpec level;
+    level.spawn = Vec2{4.0f, 0.6f};
+    level.platforms = {box(0.0f, 0.0f, 10.0f, 0.2f)};
+    level.bounds = LevelBounds{{-4.0f, -8.0f}, {52.0f, 8.0f}};
+    return level;
+}
+
+// Walk right off the ledge of `level` and fall for up to `ticks` ticks. Returns the lowest centre height seen, the
+// fastest fall seen, and every event.
+struct FallTrace { float lowestY; float fastestVy; Events events; };
+FallTrace fallOffLedge(Simulation& sim, int ticks) {
+    FallTrace trace{sim.player().position.y, 0.0f, {}};
+    for (int i = 0; i < ticks; ++i) {
+        const Events events = tick(sim, i < 90 ? RIGHT : IDLE);
+        trace.events.insert(trace.events.end(), events.begin(), events.end());
+        trace.lowestY = std::min(trace.lowestY, sim.player().position.y);
+        trace.fastestVy = std::min(trace.fastestVy, sim.player().velocity.y);
+    }
+    return trace;
+}
+
+}  // namespace
+
+TEST_CASE("falling out of a level respawns the player, and the fall never gets deeper than the kill plane allows") {
+    Simulation sim = load(ledgeLevel());
+    settle(sim);
+    REQUIRE(sim.killY().has_value());
+    CHECK(*sim.killY() == doctest::Approx(-8.0f - Physics::KILL_MARGIN));
+
+    const FallTrace trace = fallOffLedge(sim, 600);  // 10 s: the audit's probe reached y = -992 here
+    CHECK(count(trace.events, SimEventType::Respawned) >= 1);
+    // One tick below the plane at most terminal speed: a bounded overshoot, not a runaway fall.
+    CHECK(trace.lowestY > *sim.killY() - 1.0f);
+    CHECK(trace.fastestVy >= Physics::TERMINAL_FALL_SPEED);
+
+    // The respawn is the ordinary one: at the spawn, at rest, in the air or on the ground, then settled again.
+    const SimEvent& respawned = first(trace.events, SimEventType::Respawned);
+    CHECK(respawned.position.y < *sim.killY());  // reported where it happened
+    CHECK(sim.player().position.x == doctest::Approx(4.0f).epsilon(0.5));  // no longer off the ledge
+    CHECK(sim.player().position.y > 0.0f);
+}
+
+TEST_CASE("a fall respawn snaps the camera to the respawn point and hands the player the usual respawn state") {
+    LevelSpec level = ledgeLevel();
+    level.camera.followY = true;
+    Simulation sim = load(level);
+    settle(sim);
+    for (int i = 0; i < 400 && !has(tick(sim, RIGHT), SimEventType::Respawned); ++i) {}
+    // Straight after the respawn tick the camera is at the spawn, not still down where the player fell.
+    CHECK(sim.camera().x == doctest::Approx(4.0f).epsilon(0.01));
+    CHECK(sim.player().velocity.x == 0.0f);
+    CHECK(sim.player().velocity.y == 0.0f);
+    CHECK(sim.abilityState() == AbilityState::Ready);
+}
+
+TEST_CASE("a fall respawns at the latest checkpoint, and puts a carried payload back on its pad") {
+    LevelSpec level = ledgeLevel();
+    level.spawn = Vec2{-4.0f, 0.6f};
+    level.checkpoints = {checkpointAt(3.0f)};
+    level.payload = Payload{{-4.0f, 0.6f}, {0.4f, 0.4f}, {-4.0f, 0.6f}, false};
+    level.goals = {box(40.0f, 0.5f, 1.0f, 1.0f)};
+    Simulation sim = load(level);
+    settle(sim);
+    tick(sim);
+    REQUIRE(sim.payload()->carried);  // picked up on the spawn pad
+    for (int i = 0; i < 400 && sim.activeCheckpoint() < 0; ++i) tick(sim, RIGHT);
+    REQUIRE(sim.activeCheckpoint() == 0);
+
+    const FallTrace trace = fallOffLedge(sim, 400);
+    CHECK(count(trace.events, SimEventType::Respawned) >= 1);
+    CHECK(sim.respawnPoint().x == doctest::Approx(3.0f));
+    CHECK_FALSE(sim.payload()->carried);
+}
+
+TEST_CASE("an explicit killY replaces the default derived from bounds") {
+    LevelSpec level = ledgeLevel();
+    level.killY = -3.0f;
+    Simulation sim = load(level);
+    settle(sim);
+    REQUIRE(sim.killY().has_value());
+    CHECK(*sim.killY() == -3.0f);
+    const FallTrace trace = fallOffLedge(sim, 300);
+    CHECK(count(trace.events, SimEventType::Respawned) >= 1);
+    CHECK(trace.lowestY > -3.0f - 1.0f);
+}
+
+TEST_CASE("without bounds the kill plane sits under the lowest platform, a mover counted at the low end of its path") {
+    LevelSpec level;
+    level.spawn = Vec2{0.0f, 0.6f};
+    level.platforms = {box(0.0f, 0.0f, 10.0f, 0.2f)};
+    CHECK(*load(level).killY() == doctest::Approx(-0.1f - Physics::KILL_MARGIN));
+
+    level.platforms.push_back(patrolling(box(20.0f, -4.0f, 2.0f, 0.4f), {20.0f, -4.0f}, {20.0f, 3.0f}, 1.0f));
+    CHECK(*load(level).killY() == doctest::Approx(-4.2f - Physics::KILL_MARGIN));  // its bottom at the path's low end
+
+    level.platforms.clear();
+    level.bounds.reset();
+    CHECK_FALSE(load(level).killY().has_value());  // nothing to derive it from
+
+    level.killY = -50.0f;
+    CHECK(*load(level).killY() == -50.0f);  // explicit wins even with nothing else
+}
+
+TEST_CASE("a killY that is not a number falls back to the derived plane") {
+    LevelSpec level = ledgeLevel();
+    level.killY = std::nanf("");
+    CHECK(*load(level).killY() == doctest::Approx(-8.0f - Physics::KILL_MARGIN));
+}
+
+TEST_CASE("a killY above the respawn point does not make the player respawn every tick") {
+    LevelSpec level = floorLevel();
+    level.killY = 5.0f;  // authoring mistake: the spawn is already below it
+    Simulation sim = load(level);
+    int respawns = 0;
+    for (int i = 0; i < 120; ++i) respawns += count(tick(sim), SimEventType::Respawned);
+    CHECK(respawns == 0);
+    CHECK(sim.player().grounded);
+}
+
+TEST_CASE("standing on the ground never trips the kill plane, even when it sits just under the floor") {
+    LevelSpec level = floorLevel();
+    level.killY = 0.0f;  // the floor's top is at 0.1: the body (0.8 tall) is wholly above this
+    Simulation sim = load(level);
+    int respawns = 0;
+    for (int i = 0; i < 120; ++i) respawns += count(tick(sim), SimEventType::Respawned);
+    CHECK(respawns == 0);
+}
+
+TEST_CASE("gravity stops accelerating a fall at the terminal speed, and never slows an authored faster one") {
+    LevelSpec level;  // nothing to land on, no bounds: no kill plane either
+    level.spawn = Vec2{0.0f, 0.0f};
+    Simulation sim = load(level);
+    REQUIRE_FALSE(sim.killY().has_value());
+    float vyBefore = 0.0f;
+    for (int i = 0; i < 600; ++i) {
+        tick(sim);
+        REQUIRE(sim.player().velocity.y >= Physics::TERMINAL_FALL_SPEED);
+        REQUIRE(sim.player().velocity.y <= vyBefore);  // still falling, never slowed
+        vyBefore = sim.player().velocity.y;
+    }
+    CHECK(sim.player().velocity.y == Physics::TERMINAL_FALL_SPEED);
+    // 10 s at a capped speed: about 200 units, not the ~2,400 an uncapped fall covers.
+    CHECK(sim.player().position.y > -250.0f);
+    CHECK(sim.player().position.y < -150.0f);
+}
+
+TEST_CASE("terminal speed does not change the arc of an ordinary jump or the ground pound") {
+    Simulation sim = load(floorLevel({0.0f, 40.0f}));
+    tick(sim);
+    tick(sim, ABILITY);  // Bolts' pound
+    CHECK(sim.player().velocity.y == CharacterStats::BOLTS_GROUND_POUND_SPEED + plainGravityStep(CharacterStats::BOLTS_GROUND_POUND_SPEED));
+    CHECK(CharacterStats::BOLTS_GROUND_POUND_SPEED > Physics::TERMINAL_FALL_SPEED);
+}
+
+// --- Over-speed (launches) vs. held direction --------------------------------------------------------------------
+
+namespace {
+
+// High above a floor, a launcher around the spawn sends the player sideways at `vx` (no vertical speed). Long fall:
+// the player is airborne for several seconds, long enough to watch the over-speed decay.
+Simulation launchedSideways(float vx) {
+    LevelSpec level = floorLevel({0.0f, 150.0f});
+    level.launchers = {launcherAt(0.0f, 150.0f, 2.0f, 2.0f, {vx, 0.0f})};
+    Simulation sim = load(level);
+    const Events events = tick(sim);
+    REQUIRE(has(events, SimEventType::Launched));
+    REQUIRE_FALSE(sim.player().grounded);
+    return sim;
+}
+
+}  // namespace
+
+TEST_CASE("holding the launch direction keeps the over-speed and bleeds it exactly like letting go would") {
+    Simulation held = launchedSideways(12.0f);
+    Simulation coasting = launchedSideways(12.0f);
+    const float start = held.player().velocity.x;
+    REQUIRE(start == doctest::Approx(12.0f).epsilon(0.01));
+    for (int i = 0; i < 60; ++i) {
+        tick(held, RIGHT);
+        tick(coasting, IDLE);
+        REQUIRE(held.player().velocity.x == coasting.player().velocity.x);  // bit for bit
+        REQUIRE_FALSE(held.player().grounded);
+    }
+    // The audit's probe: the next tick used to read 2.80 with the key held. A second in, it is still well over.
+    CHECK(held.player().velocity.x > start - Physics::AIR_DECEL * 1.0f - 0.2f);
+    CHECK(held.player().velocity.x > held.moveSpeed() + 5.0f);
+}
+
+TEST_CASE("an over-speed held in its own direction bleeds down to move speed and stays there") {
+    Simulation sim = launchedSideways(12.0f);
+    REQUIRE(sim.player().velocity.x > sim.moveSpeed());
+    float previous = sim.player().velocity.x;
+    int ticks = 0;
+    while (sim.player().velocity.x > sim.moveSpeed() && ticks < 600) {
+        tick(sim, RIGHT);
+        REQUIRE(sim.player().velocity.x <= previous);  // only ever decays
+        REQUIRE(sim.player().velocity.x >= sim.moveSpeed());  // and never undershoots it
+        previous = sim.player().velocity.x;
+        ++ticks;
+    }
+    REQUIRE(ticks < 600);
+    // About (12 - 2.8) / AIR_DECEL seconds.
+    CHECK(ticks == doctest::Approx((12.0f - sim.moveSpeed()) / Physics::AIR_DECEL / DT).epsilon(0.03));
+    CHECK(sim.player().velocity.x == sim.moveSpeed());
+    for (int i = 0; i < 30; ++i) {
+        tick(sim, RIGHT);
+        REQUIRE(sim.player().velocity.x == sim.moveSpeed());
+    }
+}
+
+TEST_CASE("launched to the left, holding left does the same") {
+    Simulation held = launchedSideways(-12.0f);
+    Simulation coasting = launchedSideways(-12.0f);
+    for (int i = 0; i < 60; ++i) {
+        tick(held, LEFT);
+        tick(coasting, IDLE);
+        REQUIRE(held.player().velocity.x == coasting.player().velocity.x);
+    }
+    CHECK(held.player().velocity.x < -(held.moveSpeed() + 5.0f));
+}
+
+TEST_CASE("pushing against an over-speed brakes at the acceleration rate and can reverse it") {
+    Simulation braking = launchedSideways(12.0f);
+    Simulation coasting = launchedSideways(12.0f);
+    for (int i = 0; i < 30; ++i) {
+        tick(braking, LEFT);
+        tick(coasting, IDLE);
+    }
+    CHECK(braking.player().velocity.x < coasting.player().velocity.x);  // steering against it takes speed off faster
+    CHECK(braking.player().velocity.x == doctest::Approx(12.0f - Physics::AIR_ACCEL * 0.5f).epsilon(0.01));
+    for (int i = 0; i < 600 && braking.player().velocity.x > -braking.moveSpeed(); ++i) tick(braking, LEFT);
+    CHECK(braking.player().velocity.x == -braking.moveSpeed());  // ends at the ordinary limit the other way
+}
+
+TEST_CASE("walking still tops out at exactly the move speed, both ways") {
+    Simulation sim = load(floorLevel());
+    settle(sim);
+    for (int i = 0; i < 120; ++i) tick(sim, RIGHT);
+    CHECK(sim.player().velocity.x == sim.moveSpeed());
+    for (int i = 0; i < 120; ++i) tick(sim, LEFT);
+    CHECK(sim.player().velocity.x == -sim.moveSpeed());
 }

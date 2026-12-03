@@ -134,6 +134,8 @@ namespace Physics {
     constexpr float AIR_ACCEL = 12.0f;                // Horizontal acceleration in air
     constexpr float GROUND_DECEL = 22.0f;             // Horizontal deceleration on ground
     constexpr float AIR_DECEL = 4.0f;                 // Horizontal deceleration in air (drift)
+    constexpr float TERMINAL_FALL_SPEED = -20.0f;     // Gravity never takes the fall faster than this (units/s, downwards)
+    constexpr float KILL_MARGIN = 8.0f;               // Default kill plane: this far below the level's bounds (or lowest platform)
     constexpr float CAMERA_LERP_SPEED = 5.0f;        // Camera follow smoothing
     constexpr float CAMERA_LOOKAHEAD = 1.2f;          // Camera look-ahead distance in move direction
 }

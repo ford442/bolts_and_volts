@@ -66,6 +66,8 @@ export type CoreLevel = {
   description?: string;
   spawn?: Vec2;
   bounds?: { min: Vec2; max: Vec2 };
+  /** World y below which a fallen player respawns. Absent: C++ derives it (a margin under `bounds`, else the lowest platform). */
+  killY?: number;
   camera?: { followY?: boolean; verticalDeadzone?: number; lookAheadY?: number };
   platforms: CorePlatform[];
   goals?: Platform[];
@@ -327,6 +329,7 @@ export const normalizeLevelData = (level: unknown): LevelData => {
     const max = parseVec2(bounds.max);
     if (min && max) coreLevel.bounds = { min, max };
   }
+  if (isFiniteNumber(level.killY)) coreLevel.killY = level.killY;
   const camera = isRecord(level.camera) ? level.camera : null;
   if (camera) {
     const cameraOut: NonNullable<CoreLevel['camera']> = {};
