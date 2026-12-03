@@ -1,5 +1,4 @@
-# CLAUDE.md (redirect)
+# CLAUDE.md
 
-Primary file: [`/CLAUDE.md`](../../CLAUDE.md)
-
-This mirror exists so contributors can find AI docs under `docs/ai/`.
+See the shared [agent guide](../../AGENTS.md) and the
+[Claude tool entry point](../../CLAUDE.md).

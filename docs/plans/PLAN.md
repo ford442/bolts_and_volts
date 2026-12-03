@@ -10,14 +10,14 @@
 
 ## 1) Map System Hardening
 
-- Expand level schema documentation (camera, backgroundLayers, decor, manifest).
-- Add validation helpers for level JSON and clearer runtime warnings.
+- ~~Expand level schema documentation (camera, backgroundLayers, decor, manifest).~~ Done: see the [level format reference](../architecture/level-format.md).
+- ~~Add validation helpers for level JSON and clearer runtime warnings.~~ Done: `src/lib/levelValidator.ts` reports issues at load; `tests/unit/levelValidator.test.ts` covers shipped levels and diagnostics.
 - Add optional per-level viewport settings and camera presets.
 
 ## 2) Multiple Levels & Flow
 
-- Improve level-select UX (menu panel + keyboard shortcuts).
-- Add level chaining semantics in manifest (explicit `next`).
+- ~~Improve level-select UX (menu panel + keyboard shortcuts).~~ Done: the level selector and digit shortcuts are in `GameCanvas.tsx`.
+- ~~Add level chaining semantics in manifest (explicit `next`).~~ Done: `src/game/session.ts` resolves the next entry without wrapping; `tests/e2e/session.spec.ts` covers the flow.
 - ~~Support per-level music overrides from manifest.~~ Done: a manifest `music` URL replaces the looping track after successful loading, with separate music/SFX gains under the master slider.
 
 ## 3) Gameplay Polish
@@ -35,11 +35,11 @@
 ## 5) Deployment & Release Hygiene
 
 - Keep build + lint as required pre-merge checks.
-- Document deployment flow and credential-safe alternatives.
+- Document deployment flow and credential-safe alternatives for the current `deploy.py`.
 - Start a release checklist tied to `CHANGELOG.md`.
 
 ## 6) Testing Foundations
 
-- Add baseline automated checks (unit smoke + render/game-loop sanity).
-- Add one or two deterministic level-load integration tests.
-- Introduce CI wiring for lint + type-check + build.
+- ~~Add baseline automated checks (unit smoke + render/game-loop sanity).~~ Done: Vitest, native simulation and Playwright suites cover these paths.
+- Add one or two deterministic level-load integration tests against the real WASM bridge (existing Playwright tests stub WASM).
+- ~~Introduce CI wiring for lint + type-check + build.~~ Done: `.github/workflows/ci.yml` runs lint, type-check, release WASM build and tests; branch protection is separate.

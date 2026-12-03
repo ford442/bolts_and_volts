@@ -1,5 +1,4 @@
-# grok.md (redirect)
+# grok.md
 
-Primary file: [`/grok.md`](../../grok.md)
-
-This mirror exists so contributors can find AI docs under `docs/ai/`.
+See the shared [agent guide](../../AGENTS.md) and the
+[Grok tool entry point](../../grok.md).

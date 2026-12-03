@@ -26,6 +26,11 @@ jobs:
       - name: Simulation tests (native)
         run: npm run test:sim
 
+      - name: Simulation tests (ASan and UBSan)
+        env:
+          CXXFLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all
+        run: npm run test:sim
+
       # emsdk pin: keep equal to the version in cpp/README.md ("Toolchain pin"). Bump both together, then replay a
       # native trace against the wasm build (see there): a compiler bump can change wasm float codegen.
       - uses: mymindstorm/setup-emsdk@v14

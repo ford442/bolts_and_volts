@@ -12,9 +12,6 @@ build/
 # Emscripten/WASM output
 *.wasm
 *.wasm.map
-*.js
-*.js.map
-*.html
 
 # Node.js / TypeScript
 node_modules/
@@ -39,6 +36,7 @@ Thumbs.db
 # Emscripten build artifacts
 .emscripten_cache/
 src/wasm/main.js
+src/wasm/main.js.map
 src/wasm/main.wasm
 
 # Emscripten SDK

@@ -226,7 +226,7 @@ describe('validateLevel — one-way and moving platforms, launchers', () => {
   it('skips a launcher missing velocity, and flags a non-array and a launcher with no area', () => {
     const level = traversalLevel();
     level.launchers.push({ position: { x: 0, y: 0 }, size: { x: 1, y: 1 } } as never);
-    level.launchers.push({ position: { x: 0, y: 0 }, size: { x: 0, y: 1 }, velocity: { x: 0, y: 5 } });
+    level.launchers.push({ position: { x: 0, y: 0 }, size: { x: 0, y: 1 }, velocity: { x: 0, y: 5 }, label: 'no area' });
     const issues = validateLevel(level);
     expect(issues.map((i) => `${i.severity}:${i.path}`)).toEqual(['error:launchers[1].velocity', 'warning:launchers[2].size']);
     expect(issues[0].effect).toBe('entry skipped');
