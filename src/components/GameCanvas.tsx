@@ -19,12 +19,14 @@ import { observeCanvasSize, type CanvasSize } from '../lib/canvasSize';
 import { reportLevelIssues, summarizeLevelIssues, validateLevel, type LevelIssueSummary } from '../lib/levelValidator';
 import { DEFAULT_BACKGROUND_LAYER, DEFAULT_PLATFORMS, isRecord, normalizeLevelData } from '../lib/levelData';
 import { EMPTY_DECOR_LAYERS, createLevelAssetLoader } from '../game/levelAssets';
-import { KeyboardInput } from '../game/input';
+import { KeyboardInput, isPlainPress } from '../game/input';
+import { assetUrl } from '../lib/assetUrl';
 import { startGameLoop, type SceneAssets } from '../game/loop';
 import {
   browserStorage,
   clearProgress,
   completedCount,
+  createLoadSequence,
   createPauseControl,
   emptyProgress,
   loadProgress,
@@ -56,6 +58,11 @@ const SFX_URLS: Record<string, string> = {
   switch: './switch.mp3',
 };
 const INITIAL_VOLUME = 0.5;
+
+/** What the page is waiting on before the first frame: the WASM module, the textures and the first level. */
+type BootState = { phase: 'loading' } | { phase: 'ready' } | { phase: 'error'; message: string };
+/** Sounds load beside the game, not before it: `failed` names those that never arrived (they stay silent). */
+type AudioStatus = { pending: boolean; failed: string[] };
 
 type LevelMetadata = {
   id: string;
@@ -105,6 +112,8 @@ const GameCanvas = () => {
   const [copyNote, setCopyNote] = useState('');
   const [volume, setVolume] = useState(INITIAL_VOLUME);
   const [phase, setPhase] = useState<SessionPhase>('playing');
+  const [boot, setBoot] = useState<BootState>({ phase: 'loading' });
+  const [audioStatus, setAudioStatus] = useState<AudioStatus>({ pending: true, failed: [] });
   const [finishedCount, setFinishedCount] = useState(0);
   const [availableLevels, setAvailableLevels] = useState<LevelManifestEntry[]>(DEFAULT_LEVELS);
   const [currentLevelId, setCurrentLevelId] = useState<string>(DEFAULT_LEVELS[0].id);
@@ -125,19 +134,23 @@ const GameCanvas = () => {
     const handleKeyDown = (e: KeyboardEvent) => {
       audioManager.resumeContext();
 
+      // One-shot hotkeys take plain presses only: Ctrl+R is the browser's reload (not "restart and forget the
+      // checkpoint"), and a held R or C must not repeat.
+      const plain = isPlainPress(e);
+
       // R key: reload current level JSON (great for iterating on map design)
-      if (e.code === 'KeyR') {
+      if (e.code === 'KeyR' && plain) {
         void reloadLevelRef.current?.(currentLevelIdRef.current, true, true);
       }
 
       // C key: switch between Bolts and Volts (the HUD picks the new character up from the next snapshot). Not while
       // paused: it acts on the simulation directly rather than through the (stopped) input step.
-      if (e.code === 'KeyC' && !pauseRef.current.isPaused()) {
+      if (e.code === 'KeyC' && plain && !pauseRef.current.isPaused()) {
         gameInstanceRef.current?.switchCharacter();
       }
 
-      // Authoring hotkeys: only plain presses (no Ctrl/Meta/Alt, no key-repeat) and never while a form
-      // control has focus, so they can't fight the level dropdown, browser shortcuts or existing keys.
+      // Authoring hotkeys: only plain presses and never while a form control has focus, so they can't fight the
+      // level dropdown, browser shortcuts or existing keys.
       const target = e.target as HTMLElement | null;
       const inFormControl = target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement;
       // Escape: pause / resume (on the complete screen only a level load ends the pause). Leaves a focused select alone,
@@ -145,7 +158,7 @@ const GameCanvas = () => {
       if (e.code === 'Escape' && !e.repeat && !inFormControl) {
         setPhase(pauseRef.current.toggle());
       }
-      if (!inFormControl && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat) {
+      if (!inFormControl && plain) {
         const current = authoringRef.current;
         let next: AuthoringState | null = null;
         if (e.code === 'KeyG') {
@@ -182,7 +195,7 @@ const GameCanvas = () => {
         }
       }
 
-      if (e.code.startsWith('Digit')) {
+      if (plain && e.code.startsWith('Digit')) {
         const index = Number.parseInt(e.code.replace('Digit', ''), 10) - 1;
         if (index >= 0 && index < levelsRef.current.length) {
           const target = levelsRef.current[index];
@@ -217,11 +230,11 @@ const GameCanvas = () => {
 
     const initializeAndRun = async () => {
       try {
-        await Promise.all(Object.entries(SFX_URLS).map(([name, url]) =>
-          audioManager.loadSfx(name, url).catch((error: unknown) => {
-            console.warn(`Failed to load SFX "${name}"`, error);
-          })
-        ));
+        // Sounds load beside everything else instead of ahead of it: a slow or missing one never delays the first
+        // frame, and `loadSfxBank` never rejects. Names that failed are shown (and stay silent in play).
+        void audioManager.loadSfxBank(SFX_URLS).then(({ failed }) => {
+          if (!disposed) setAudioStatus({ pending: false, failed });
+        });
 
         const wasmModule = await loadWasmModule();
         if (disposed) return;
@@ -280,7 +293,7 @@ const GameCanvas = () => {
 
         const loadManifest = async (): Promise<void> => {
           try {
-            const response = await fetch('/levels/manifest.json');
+            const response = await fetch(assetUrl('levels/manifest.json'));
             if (!response.ok) {
               levelsRef.current = DEFAULT_LEVELS;
               setAvailableLevels(DEFAULT_LEVELS);
@@ -296,13 +309,18 @@ const GameCanvas = () => {
             setAvailableLevels(DEFAULT_LEVELS);
           }
         };
-        const loadLevelData = async (targetLevelId?: string, cacheBust: boolean = false, restart: boolean = false) => {
+        // Loads can overlap (a level picked while an earlier one is still being fetched). Each one checks `isCurrent`
+        // after every await and quits when a later load has started, so the slow one cannot overwrite the newer
+        // level's backgrounds and metadata. Resolves true when this load was still the latest at the end.
+        const loads = createLoadSequence();
+        const loadLevelData = async (targetLevelId?: string, cacheBust: boolean = false, restart: boolean = false): Promise<boolean> => {
+          const isCurrent = loads.begin();
           const targetLevel = resolveLevelEntry(levelsRef.current, targetLevelId);
           currentLevelIdRef.current = targetLevel.id;
           setCurrentLevelId(targetLevel.id);
           const levelUrl = cacheBust
-            ? `/levels/${targetLevel.file}?ts=${Date.now()}`
-            : `/levels/${targetLevel.file}`;
+            ? `${assetUrl(`levels/${targetLevel.file}`)}?ts=${Date.now()}`
+            : assetUrl(`levels/${targetLevel.file}`);
           const levelLabel = `${targetLevel.id} (${targetLevel.file})`;
           const manifestMetadata: LevelMetadata = {
             id: targetLevel.id,
@@ -311,14 +329,17 @@ const GameCanvas = () => {
             author: targetLevel.author ?? '',
           };
           const reportLoadFailure = (message: string, detail?: unknown): void => {
+            if (!isCurrent()) return;
             const full = `[level ${levelLabel}] ${message}`;
             if (detail === undefined) console.error(full); else console.error(full, detail);
             setLevelIssues({ errors: 1, warnings: 0, first: full });
           };
           try {
             const levelResp = await fetch(levelUrl);
+            if (!isCurrent() || disposed) return false;
             if (levelResp.ok) {
               const levelObj: unknown = await levelResp.json();
+              if (!isCurrent() || disposed) return false;
               // Validation only reports; the lenient normalizer still decides what loads.
               const issues = validateLevel(levelObj);
               reportLevelIssues(levelLabel, issues);
@@ -341,10 +362,10 @@ const GameCanvas = () => {
               assets.platformVisualFlags = normalized.platformVisualFlags;
               assets.goals = coreLevel.goals ?? [];
               assets.launchers = coreLevel.launchers ?? [];
-              setLevelAssets(
-                await loadBackgroundLayers(normalized.backgroundLayers),
-                await loadDecorLayers(normalized.decor),
-              );
+              const backgroundLayers = await loadBackgroundLayers(normalized.backgroundLayers);
+              const decorLayers = await loadDecorLayers(normalized.decor);
+              if (!isCurrent() || disposed) return false;
+              setLevelAssets(backgroundLayers, decorLayers);
               setCurrentLevelMetadata({
                 id: targetLevel.id,
                 name: game.getLevelName().trim() || targetLevel.name || targetLevel.id,
@@ -354,14 +375,20 @@ const GameCanvas = () => {
             } else {
               // No loadLevel: the game keeps its previous level, and assets keep its geometry.
               reportLoadFailure(`Failed to fetch ${levelUrl}: HTTP ${levelResp.status}. Loading default background and no level data.`);
-              setLevelAssets(await loadBackgroundLayers([DEFAULT_BACKGROUND_LAYER]), EMPTY_DECOR_LAYERS);
+              const fallback = await loadBackgroundLayers([DEFAULT_BACKGROUND_LAYER]);
+              if (!isCurrent() || disposed) return false;
+              setLevelAssets(fallback, EMPTY_DECOR_LAYERS);
               setCurrentLevelMetadata(manifestMetadata);
             }
           } catch (err) {
+            if (!isCurrent() || disposed) return false;
             reportLoadFailure('Error loading level (invalid JSON syntax, or a background texture failed to load). Falling back to the default background.', err);
-            setLevelAssets(await loadBackgroundLayers([DEFAULT_BACKGROUND_LAYER]), EMPTY_DECOR_LAYERS);
+            const fallback = await loadBackgroundLayers([DEFAULT_BACKGROUND_LAYER]);
+            if (!isCurrent() || disposed) return false;
+            setLevelAssets(fallback, EMPTY_DECOR_LAYERS);
             setCurrentLevelMetadata(manifestMetadata);
           }
+          return true;
         };
         await loadManifest();
         setFinishedCount(completedCount(levelsRef.current, progressRef.current));
@@ -372,8 +399,8 @@ const GameCanvas = () => {
         // Reload function for rapid iteration (R key, level select, digits, overlay buttons)
         reloadLevelRef.current = async (targetLevelId?: string, cacheBust: boolean = false, restart: boolean = false) => {
           try {
-            await loadLevelData(targetLevelId, cacheBust, restart);
-            setPhase(pauseRef.current.resume());
+            // A load that a newer one replaced leaves the pause alone: the newer one resumes when it lands.
+            if (await loadLevelData(targetLevelId, cacheBust, restart)) setPhase(pauseRef.current.resume());
           } catch (e) {
             console.warn('Failed to reload level:', e);
           }
@@ -425,8 +452,10 @@ const GameCanvas = () => {
             if (cullDebugRef.current) setText(cullInfoRef.current, formatCullStats(renderer.getCullStats()));
           },
         });
+        setBoot({ phase: 'ready' });
       } catch (error) {
         console.error("Failed to initialize game:", error);
+        if (!disposed) setBoot({ phase: 'error', message: error instanceof Error ? error.message : String(error) });
       }
     };
 
@@ -444,13 +473,22 @@ const GameCanvas = () => {
     };
   }, []);
 
-  const resume = () => setPhase(pauseRef.current.resume());
+  // Keyboard play happens on the canvas: after a click on any other control (dropdown, slider, buttons) focus goes back
+  // there, so a later arrow key or Space is not also handled by that control. (KeyboardInput additionally cancels the
+  // browser's default action for the game keys, whatever has focus.)
+  const focusCanvas = () => canvasRef.current?.focus({ preventScroll: true });
+
+  const resume = () => {
+    setPhase(pauseRef.current.resume());
+    focusCanvas();
+  };
 
   const resetProgress = () => {
     clearProgress(browserStorage());
     progressRef.current = emptyProgress();
     setFinishedCount(0);
     void reloadLevelRef.current?.(levelsRef.current[0]?.id, false, true);
+    focusCanvas();
   };
 
   // Only read on the complete screen: where it leads, and nowhere past the last level (no wrap-around).
@@ -464,6 +502,8 @@ const GameCanvas = () => {
     audioManagerRef.current?.setVolume(newVolume);
   };
 
+  const buttonStyle: React.CSSProperties = { background: 'rgba(0,0,0,0.75)', color: '#0ff', border: '1px solid #0ff', borderRadius: 4, padding: '2px 6px', fontSize: 11, fontFamily: 'monospace', cursor: 'pointer' };
+
   const canvasStyle: React.CSSProperties = {
     width: '100%', height: '100%', backgroundColor: '#000',
     // The backing store follows this box (see observeCanvasSize), so it must not also size the box. In flow, the
@@ -471,7 +511,9 @@ const GameCanvas = () => {
     // store follows, and so on. Out of flow it contributes nothing to its parent's size.
     position: 'absolute', top: 0, left: 0,
     borderRadius: '8px', boxShadow: '0 0 20px rgba(0, 170, 255, 0.5)',
-    border: '2px solid var(--primary-color)'
+    border: '2px solid var(--primary-color)',
+    // Focusable by script and by click (tabIndex -1), with no ring: it is the game surface, not a control.
+    outline: 'none',
   };
 
   // Track the cursor as a fraction of the canvas content box so it stays correct however the canvas is stretched.
@@ -487,6 +529,7 @@ const GameCanvas = () => {
     <div style={{ width: '100%', height: '100%', position: 'relative' }}>
       <canvas
         ref={canvasRef}
+        tabIndex={-1}
         style={canvasStyle}
         onMouseMove={handleCanvasMouseMove}
         onMouseLeave={() => { mouseRef.current = null; }}
@@ -494,7 +537,7 @@ const GameCanvas = () => {
       <div style={{ position: 'absolute', top: '10px', right: '10px', zIndex: 10, display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
         <select
           value={currentLevelId}
-          onChange={(e) => { void reloadLevelRef.current?.(e.target.value, false); }}
+          onChange={(e) => { void reloadLevelRef.current?.(e.target.value, false); focusCanvas(); }}
           style={{
             background: 'rgba(0,0,0,0.75)',
             color: '#0ff',
@@ -518,16 +561,25 @@ const GameCanvas = () => {
           step="0.01"
           value={volume}
           onChange={handleVolumeChange}
+          onPointerUp={focusCanvas}
         />
         <button
           type="button"
           data-testid="reset-progress"
           onClick={resetProgress}
           title="Forget finished levels and checkpoints, and start again from the first level"
-          style={{ background: 'rgba(0,0,0,0.75)', color: '#0ff', border: '1px solid #0ff', borderRadius: 4, padding: '2px 6px', fontSize: 11, fontFamily: 'monospace', cursor: 'pointer' }}
+          style={buttonStyle}
         >
           Reset progress ({finishedCount}/{availableLevels.length})
         </button>
+        {audioStatus.pending && (
+          <div data-testid="audio-status" role="status" style={{ fontSize: 11, fontFamily: 'monospace', color: '#0ff', opacity: 0.7 }}>Loading sounds…</div>
+        )}
+        {!audioStatus.pending && audioStatus.failed.length > 0 && (
+          <div data-testid="audio-status" role="status" style={{ fontSize: 11, fontFamily: 'monospace', color: '#fb0' }}>
+            Sounds unavailable: {audioStatus.failed.join(', ')}
+          </div>
+        )}
         <div style={{ fontSize: '11px', opacity: 0.7, fontFamily: 'monospace', color: '#0ff' }}>
           Esc: pause • 1-9: switch map • R: restart map • C: switch dog • E: ability<br />G: grid (Shift+G: spacing) • H: authoring mode (P: copy platform) • K: cull debug
         </div>
@@ -583,6 +635,27 @@ const GameCanvas = () => {
       <div style={{ position: 'absolute', left: '10px', bottom: '10px', zIndex: 30, color: '#0ff', background: 'rgba(0,0,0,0.6)', padding: '6px', fontFamily: 'monospace', fontSize: '11px', borderRadius: '4px' }}>
         level: {currentLevelMetadata.id} ({currentLevelId})
       </div>
+      {boot.phase !== 'ready' && (
+        <div
+          data-testid="boot-overlay"
+          role={boot.phase === 'error' ? 'alert' : 'status'}
+          style={{
+            position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 40,
+            backgroundColor: 'rgba(0, 0, 0, 0.85)', color: '#0ff', fontFamily: 'monospace',
+            display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center',
+          }}
+        >
+          {boot.phase === 'loading' ? (
+            <div style={{ fontSize: '1.2rem' }}>Loading…</div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, maxWidth: '60%' }}>
+              <div style={{ fontSize: '1.2rem', color: '#f66' }}>The game could not start</div>
+              <div style={{ fontSize: 12, opacity: 0.85, wordBreak: 'break-word' }}>{boot.message}</div>
+              <button type="button" data-testid="boot-retry" onClick={() => window.location.reload()} style={overlayButton}>Reload page</button>
+            </div>
+          )}
+        </div>
+      )}
       {phase === 'paused' && (
         <div
           data-testid="pause-overlay"

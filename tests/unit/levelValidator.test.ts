@@ -371,6 +371,21 @@ describe('validateLevel — camera and bounds consistency', () => {
   });
 });
 
+describe('validateLevel — killY', () => {
+  it('accepts a height below the spawn', () => {
+    expect(validateLevel({ ...validLevel(), killY: -15 })).toEqual([]);
+  });
+
+  it('warns about a value that is not a finite number', () => {
+    expect(paths({ ...validLevel(), killY: '-15' })).toEqual(['warning:killY']);
+    expect(paths({ ...validLevel(), killY: null })).toEqual(['warning:killY']);
+  });
+
+  it('warns when the spawn is below it (falling out would never respawn)', () => {
+    expect(paths({ ...validLevel(), killY: 5 })).toEqual(['warning:killY']);
+  });
+});
+
 describe('reporting', () => {
   it('formats with level label, path, expected and found', () => {
     const [issue] = validateLevel({ ...validLevel(), platforms: [{ position: { x: 0, y: 0 }, size: { x: 1, y: null } }] });

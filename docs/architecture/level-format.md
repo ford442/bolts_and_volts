@@ -12,7 +12,7 @@ Verified against the loaders as of this writing:
 
 1. `GameCanvas` fetches `/levels/manifest.json`, then `/levels/<file>` for the selected entry.
 2. `normalizeLevelData` validates the JSON and splits it in two:
-   - **Core level** (`name`, `description`, `spawn`, `bounds`, `camera`, `platforms` (with `oneWay` / `patrol`), `goals`, `checkpoints`, `hazards`, `payload`, `terminals`, `launchers`) is passed to C++ via `Game::loadLevel`. Only these whitelisted keys reach WASM, as plain numbers (C++ never parses JSON).
+   - **Core level** (`name`, `description`, `spawn`, `bounds`, `killY`, `camera`, `platforms` (with `oneWay` / `patrol`), `goals`, `checkpoints`, `hazards`, `payload`, `terminals`, `launchers`) is passed to C++ via `Game::loadLevel`. Only these whitelisted keys reach WASM, as plain numbers (C++ never parses JSON).
    - **TS-only data** (`backgroundLayers`, `decor`, per-platform `visual`, `author`) stays in the renderer/UI layer. C++ never sees it.
 3. Parsing is **lenient**: malformed entries are skipped or defaulted rather than rejected, so a broken level still boots.
 4. `validateLevel` (`src/lib/levelValidator.ts`) walks the same JSON and reports everything the loader dropped or defaulted. Each message has the form
@@ -24,7 +24,7 @@ Verified against the loaders as of this writing:
 - World units, not pixels. The viewport is 10 world units wide (height follows aspect ratio).
 - **+Y is up**, +X is right. There is no fixed origin; `(0, 0)` is just a convention. Existing levels put the spawn ground near `y = -3`.
 - `position` for platforms, goals, hazards, the payload, terminals, launchers and decor is the **center** of the rectangle; `size` is full width/height.
-- Texture/`uv` rectangles are in **source-image pixels**.
+- Texture/`uv` rectangles are in **source-image pixels** of the shipped file (`public/platform.png` is 512×512; its 2048×2048 master is in `art/source/`).
 
 ## Top-level fields
 
@@ -35,6 +35,7 @@ Verified against the loaders as of this writing:
 | `author` | no | string | UI only | Shown as "by …". Falls back to manifest `author`. |
 | `spawn` | no* | `{x, y}` | C++ | *Without it the player keeps its default position — always set it. |
 | `bounds` | no* | `{min:{x,y}, max:{x,y}}` | C++ | Clamps the **camera** (not the player). Both `min` and `max` are required for it to apply. Omit → camera unclamped. |
+| `killY` | no | number | C++ | World y of the **kill plane**: a player whose whole body is below it respawns (at the spawn or the latest checkpoint). Default: 8 units below `bounds.min.y`; with no `bounds`, 8 units below the lowest platform (a moving platform's path included); with neither, no kill plane. Keep it below the spawn: the validator reports a spawn below it, and the sim ignores a plane its own respawn point is past. |
 | `camera` | no | object | C++ | See below. |
 | `platforms` | effectively yes | array | C++ + renderer | If missing/empty/all-invalid, a **built-in fallback platform set** is loaded instead. |
 | `goals` | no | array | C++ | Touching one completes the level (while carrying the `payload`, if the level has one). |
@@ -43,7 +44,7 @@ Verified against the loaders as of this writing:
 | `payload` | no | object | C++ + renderer | One pickup. When present, goals only complete while it is carried. |
 | `terminals` | no | array | C++ + renderer | Volts + `E` disables a hazard. |
 | `launchers` | no | array | C++ + renderer | Entering one sets the player's velocity. |
-| `backgroundLayers` | no | array | renderer | Parallax and/or world-space painted layers. Default: single `./background.png` parallax layer. |
+| `backgroundLayers` | no | array | renderer | Parallax and/or world-space painted layers. Default: single `./background.webp` parallax layer. |
 | `decor` | no | array | renderer | Default: none. |
 
 ### `platforms[]`
@@ -183,7 +184,7 @@ Wrong-typed keys are dropped individually (e.g. `"followY": "yes"` is ignored).
 
 Drawn in listed order (**farthest first**), before platforms and decor. Two kinds, chosen by `mode`; parallax layers and world layers can be mixed freely in one array. If the array is missing or yields no valid layers, one default parallax layer is used.
 
-Common key: `image` (required, string) — URL relative to `public/`, e.g. `./background.png`. Entries with empty/missing `image` are skipped. `mode` is `"parallax"` (default, so existing levels need no change) or `"world"`; any other value falls back to `"parallax"`.
+Common key: `image` (required, string) — URL relative to `public/`, e.g. `./background.webp`. Entries with empty/missing `image` are skipped. `mode` is `"parallax"` (default, so existing levels need no change) or `"world"`; any other value falls back to `"parallax"`.
 
 #### `mode: "parallax"` (default)
 
@@ -219,7 +220,7 @@ Example (from `public/levels/demo-pano.json`):
 
 ```json
 "backgroundLayers": [
-  { "image": "./background.png", "scrollFactorX": 0.08, "scrollFactorY": 0.02, "scale": 1.5 },
+  { "image": "./background.webp", "scrollFactorX": 0.08, "scrollFactorY": 0.02, "scale": 1.5 },
   { "mode": "world", "image": "./levels/demo-pano/pano.png",
     "position": { "x": 22.0, "y": 1.0 }, "size": { "x": 58.0, "y": 16.0 },
     "parallaxX": 1.0, "parallaxY": 1.0 }
@@ -312,15 +313,15 @@ Condensed from `public/levels/demo-decor.json` (see that file for the full level
   "bounds": { "min": { "x": -6.0, "y": -10.0 }, "max": { "x": 56.0, "y": 10.0 } },
   "camera": { "followY": true, "verticalDeadzone": 0.9, "lookAheadY": 1.0 },
   "backgroundLayers": [
-    { "image": "./background.png", "scrollFactorX": 0.08, "scrollFactorY": 0.02, "scale": 1.5, "offsetY": 0.0 },
-    { "image": "./background.png", "scrollFactorX": 0.2,  "scrollFactorY": 0.08, "scale": 1.25, "offsetY": -1.2 }
+    { "image": "./background.webp", "scrollFactorX": 0.08, "scrollFactorY": 0.02, "scale": 1.5, "offsetY": 0.0 },
+    { "image": "./background.webp", "scrollFactorX": 0.2,  "scrollFactorY": 0.08, "scale": 1.25, "offsetY": -1.2 }
   ],
   "platforms": [
     { "position": { "x": 0.0, "y": -3.0 }, "size": { "x": 12.0, "y": 0.4 } },
     { "position": { "x": 8.0, "y": -2.9 }, "size": { "x": 0.8, "y": 0.8 }, "visual": false }
   ],
   "decor": [
-    { "image": "./background.png", "position": { "x": 4.0, "y": 0.4 }, "size": { "x": 6.0, "y": 2.8 },
+    { "image": "./background.webp", "position": { "x": 4.0, "y": 0.4 }, "size": { "x": 6.0, "y": 2.8 },
       "layer": "distant", "parallaxX": 0.18, "parallaxY": 0.08 },
     { "texture": "./platform.png", "position": { "x": 7.9, "y": -2.1 }, "size": { "x": 1.2, "y": 1.2 },
       "layer": "mid", "parallaxFactor": 1.0, "offsetY": -0.1 },
@@ -337,11 +338,11 @@ Condensed from `public/levels/demo-decor.json` (see that file for the full level
 
 ## Asset folder convention
 
-Image paths in level JSON are URLs resolved **relative to `public/`** (not relative to the level file), written with a leading `./`. Both `background.png` and `levels/demo-pano/pano.png` therefore work with no code changes.
+Image paths in level JSON are URLs resolved **relative to `public/`** (not relative to the level file), written with a leading `./`. Both `background.webp` and `levels/demo-pano/pano.png` therefore work with no code changes.
 
 ```text
 public/
-  background.png, platform.png, wazzy*.png   # shared/global art
+  background.webp, platform.png, wazzy*.png   # shared/global art
   levels/
     manifest.json
     test-1.json

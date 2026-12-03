@@ -54,7 +54,7 @@ Levels can now define an optional `backgroundLayers` array for multi-depth paral
 ]
 ```
 
-Layers render in listed order (farthest first). If `backgroundLayers` is missing, the renderer keeps legacy behavior by using the single `./background.png` layer with the existing parallax look.
+Layers render in listed order (farthest first). If `backgroundLayers` is missing, the renderer keeps legacy behavior by using the single `./background.webp` layer with the existing parallax look.
 
 ## Level Decor (Non-Collision Visuals)
 

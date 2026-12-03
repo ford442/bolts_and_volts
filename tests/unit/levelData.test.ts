@@ -28,6 +28,17 @@ describe('normalizeLevelData — checkpoints', () => {
   });
 });
 
+describe('normalizeLevelData — killY', () => {
+  it('passes a finite killY through and leaves the key off otherwise (C++ derives the default)', () => {
+    expect(normalizeLevelData({ ...base, killY: -12.5 }).coreLevel.killY).toBe(-12.5);
+    expect(normalizeLevelData({ ...base, killY: 0 }).coreLevel.killY).toBe(0);
+    for (const bad of ['-12', null, Number.NaN, Number.POSITIVE_INFINITY, {}]) {
+      expect(normalizeLevelData({ ...base, killY: bad }).coreLevel).not.toHaveProperty('killY');
+    }
+    expect(normalizeLevelData(base).coreLevel).not.toHaveProperty('killY');
+  });
+});
+
 describe('normalizeLevelData — courier entities', () => {
   it('passes hazards, payload and terminals through to the core level', () => {
     const { coreLevel } = normalizeLevelData({

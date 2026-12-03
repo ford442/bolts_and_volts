@@ -8,10 +8,19 @@ export default defineConfig({
   use: {
     baseURL: 'http://127.0.0.1:43187',
   },
-  webServer: {
-    command: 'npm exec vite -- --host 127.0.0.1 --port 43187 --strictPort',
-    url: 'http://127.0.0.1:43187',
-    reuseExistingServer: false,
-    timeout: 120_000,
-  },
+  webServer: [
+    {
+      command: 'npm exec vite -- --host 127.0.0.1 --port 43187 --strictPort',
+      url: 'http://127.0.0.1:43187',
+      reuseExistingServer: false,
+      timeout: 120_000,
+    },
+    {
+      // The app served under a subfolder (tests/e2e/subpath.spec.ts).
+      command: 'npm exec vite -- --host 127.0.0.1 --port 43188 --strictPort --base /bolts/',
+      url: 'http://127.0.0.1:43188/bolts/',
+      reuseExistingServer: false,
+      timeout: 120_000,
+    },
+  ],
 });

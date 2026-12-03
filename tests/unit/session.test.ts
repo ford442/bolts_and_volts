@@ -5,6 +5,7 @@ import {
   browserStorage,
   clearProgress,
   completedCount,
+  createLoadSequence,
   createPauseControl,
   emptyProgress,
   loadProgress,
@@ -153,5 +154,31 @@ describe('where to start', () => {
 
   it('has no starting level for an empty list', () => {
     expect(startingLevel([], emptyProgress())).toBeUndefined();
+  });
+});
+
+describe('createLoadSequence', () => {
+  it('treats only the latest load as current', () => {
+    const loads = createLoadSequence();
+    const first = loads.begin();
+    expect(first()).toBe(true);
+    const second = loads.begin();
+    expect(first()).toBe(false);
+    expect(second()).toBe(true);
+    const third = loads.begin();
+    expect([first(), second(), third()]).toEqual([false, false, true]);
+  });
+
+  it('lets a slow earlier load see it was replaced, whatever order the loads finish in', async () => {
+    const loads = createLoadSequence();
+    const applied: string[] = [];
+    const run = async (name: string, delayMs: number) => {
+      const isCurrent = loads.begin();
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      if (!isCurrent()) return;
+      applied.push(name);
+    };
+    await Promise.all([run('slow-first', 30), run('fast-second', 1)]);
+    expect(applied).toEqual(['fast-second']);
   });
 });

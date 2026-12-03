@@ -26,6 +26,23 @@ export const resolveNextLevel = (levels: readonly LevelManifestEntry[], currentI
   return level ? { kind: 'next', level } : { kind: 'end', reason: 'unknown-next' };
 };
 
+// --- Overlapping loads -----------------------------------------------------------------------------------------
+
+/**
+ * Latest-wins guard for async work that can overlap (level switches while an earlier fetch is still in flight).
+ * `begin()` starts a load and returns its `isCurrent` check: true until a later `begin()`. Each load checks it after
+ * every `await` before touching shared state, so a slow earlier load cannot overwrite a newer one.
+ */
+export const createLoadSequence = () => {
+  let latest = 0;
+  return {
+    begin: (): (() => boolean) => {
+      const mine = ++latest;
+      return () => mine === latest;
+    },
+  };
+};
+
 // --- Pause ---------------------------------------------------------------------------------------------------
 
 /** `complete` is a pause the player cannot toggle out of: only loading a level (Reload, Next, the dropdown) ends it. */

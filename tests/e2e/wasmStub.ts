@@ -2,6 +2,23 @@ import type { Page } from '@playwright/test';
 import { FRAME } from '../../src/game/snapshot';
 import { DEFAULT_PLATFORMS } from '../../src/lib/levelData';
 
+/** What the stub exposes on `window.__stub` for tests (see `wasmStubSource`). */
+export type StubHooks = {
+  updates: number;
+  restored: number[];
+  /** Number of `switchCharacter()` calls. */
+  switches: number;
+  /** The last `handleInput` argument: the keys the loop reported as held. */
+  input: { left: boolean; right: boolean; jump: boolean; abilityKey: boolean } | null;
+  /** `name` of each level passed to `loadLevel`, in order (the simulation always holds the last one). */
+  loaded: (string | undefined)[];
+  completeLevel: () => void;
+  reachCheckpoint: (index: number) => void;
+};
+declare global {
+  interface Window { __stub: StubHooks }
+}
+
 type V = { x: number; y: number };
 type Box = { position: V; size: V };
 
@@ -34,15 +51,19 @@ export const wasmStubSource = (scene: StubScene): string => `
   // Test hooks on the page: tick counts, and a way to fire what the real simulation would report.
   let onComplete = null;
   let onCheckpoint = null;
+  let loadedName;
   const stub = globalThis.__stub = {
     updates: 0,
     restored: [],
+    switches: 0,
+    input: null,
+    loaded: [],
     completeLevel: () => onComplete && onComplete(),
     reachCheckpoint: (index) => onCheckpoint && onCheckpoint(index),
   };
   class Game {
     update() { stub.updates++; }
-    handleInput() {}
+    handleInput(input) { stub.input = { ...input }; }
     captureFrame() {
       if (scene.drainingAbility) scene.abilityCooldown = scene.abilityCooldown > 0.011 ? scene.abilityCooldown - 0.01 : 1;
       const out = HEAPF32.subarray(PTR_FLOATS);
@@ -59,14 +80,14 @@ export const wasmStubSource = (scene: StubScene): string => `
     getPlayerPosition() { return scene.player; }
     getPlayerSize() { return { x: 1, y: 1 }; }
     getCameraPosition() { return scene.camera; }
-    getLevelName() { return scene.levelName; }
+    getLevelName() { return loadedName ?? scene.levelName; }
     getLevelDescription() { return scene.levelDescription; }
     setSoundCallback() {}
-    loadLevel() {}
+    loadLevel(level) { loadedName = level.name; stub.loaded.push(level.name); }
     setLevelCompleteCallback(cb) { onComplete = cb; }
     setCheckpointCallback(cb) { onCheckpoint = cb; }
     restoreCheckpoint(index) { stub.restored.push(index); return true; }
-    switchCharacter() { scene.character = scene.character === 0 ? 1 : 0; }
+    switchCharacter() { stub.switches++; scene.character = scene.character === 0 ? 1 : 0; }
     getCurrentCharacter() { return scene.character; }
     useAbility() {}
     getAbilityState() { return scene.abilityState; }
@@ -90,6 +111,14 @@ export const stubLevel = (scene: StubScene) => ({
 export type StubRoutes = {
   /** Served as `/levels/manifest.json` instead of the real one (every entry's file still gets `stubLevel`). */
   manifest?: unknown;
+  /** Per level file (`b.json`): the `name` it reports, and a delay before the response (a slow connection). */
+  levels?: Record<string, { name?: string; delayMs?: number }>;
+};
+
+/** Only the module: levels, manifest and the rest come from the dev server, as in a real run. */
+export const routeWasmModule = async (page: Page, scene: StubScene) => {
+  await page.route('**/src/wasm/main.js*', (route) =>
+    route.fulfill({ contentType: 'application/javascript; charset=utf-8', body: wasmStubSource(scene) }));
 };
 
 export const routeWasmStub = async (page: Page, scene: StubScene, routes: StubRoutes = {}) => {
@@ -97,10 +126,14 @@ export const routeWasmStub = async (page: Page, scene: StubScene, routes: StubRo
     await page.route('**/levels/manifest.json*', (route) =>
       route.fulfill({ contentType: 'application/json', body: JSON.stringify(routes.manifest) }));
   }
-  await page.route('**/src/wasm/main.js*', (route) =>
-    route.fulfill({ contentType: 'application/javascript; charset=utf-8', body: wasmStubSource(scene) }));
+  await routeWasmModule(page, scene);
   await page.route(
     (url) => url.pathname.startsWith('/levels/') && url.pathname.endsWith('.json') && url.pathname !== '/levels/manifest.json',
-    (route) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(stubLevel(scene)) }),
+    async (route) => {
+      const override = routes.levels?.[new URL(route.request().url()).pathname.split('/').pop() ?? ''];
+      if (override?.delayMs) await new Promise((resolve) => setTimeout(resolve, override.delayMs));
+      const level = stubLevel(scene);
+      await route.fulfill({ contentType: 'application/json', body: JSON.stringify(override?.name ? { ...level, name: override.name } : level) });
+    },
   );
 };

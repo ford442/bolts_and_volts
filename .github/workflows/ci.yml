@@ -22,6 +22,10 @@ jobs:
           node-version: 22
           cache: npm
 
+      # Size budget for public/ (scripts/check-asset-budget.mjs): cheap, and the first thing a stray 8 MB texture trips.
+      - name: Asset size budget
+        run: npm run check:assets
+
       # Host g++ only (tests/native + cpp/src/sim); runs before emsdk is installed on purpose.
       - name: Simulation tests (native)
         run: npm run test:sim

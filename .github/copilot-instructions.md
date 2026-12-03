@@ -22,6 +22,7 @@ This document provides essential context for AI assistants working on the Bolts 
 - `npm run test` — Run Vitest unit tests
 - `npm run test:e2e` — Run the Playwright smoke test (stubs WASM; no `emcc` required)
 - `npm run test:sim` — Build and run the native C++ simulation tests (`tests/native`; host g++/clang++, no `emcc`)
+- `npm run check:assets` — Size budget for `public/` (`scripts/check-asset-budget.mjs`); masters live in `art/source/`
 
 **Prerequisites:** Emscripten SDK must be installed and `emsdk` environment variables configured.
 
@@ -52,7 +53,7 @@ Bolts & Volts is a 2D platformer combining C++ game logic with a React/WebGL2 fr
      - Web Audio API wrapper for SFX playback and looped music
 
 3. **Assets & Levels**
-   - Sprites: `public/wazzy_spritesheet.png`, `public/platform.png`, `public/background.png`
+   - Sprites: `public/wazzy_spritesheet.png`, `public/platform.png`, `public/background.webp`
    - Audio: `public/background-music.mp3` plus one `public/<name>.mp3` per SFX (`jump`, `land`, `ground_pound`, `hover`, `switch`)
    - Levels: `public/levels/test-1.json` (loaded and parsed by WASM)
 

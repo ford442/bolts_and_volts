@@ -5,8 +5,8 @@
   "bounds": { "min": { "x": -6.0, "y": -10.0 }, "max": { "x": 56.0, "y": 10.0 } },
   "camera": { "followY": true, "verticalDeadzone": 0.9, "lookAheadY": 1.0 },
   "backgroundLayers": [
-    { "image": "./background.png", "scrollFactorX": 0.08, "scrollFactorY": 0.02, "scale": 1.5, "offsetY": 0.0 },
-    { "image": "./background.png", "scrollFactorX": 0.2, "scrollFactorY": 0.08, "scale": 1.25, "offsetY": -1.2 }
+    { "image": "./background.webp", "scrollFactorX": 0.08, "scrollFactorY": 0.02, "scale": 1.5, "offsetY": 0.0 },
+    { "image": "./background.webp", "scrollFactorX": 0.2, "scrollFactorY": 0.08, "scale": 1.25, "offsetY": -1.2 }
   ],
   "platforms": [
     { "position": { "x": 0.0, "y": -3.0 }, "size": { "x": 12.0, "y": 0.4 } },
@@ -25,12 +25,12 @@
   ],
   "decor": [
     { "image": "./wazzy.png", "position": { "x": -1.0, "y": -0.8 }, "size": { "x": 1.0, "y": 1.0 }, "layer": "distant", "parallaxFactor": 0.2 },
-    { "image": "./background.png", "position": { "x": 4.0, "y": 0.4 }, "size": { "x": 6.0, "y": 2.8 }, "layer": "distant", "parallaxX": 0.18, "parallaxY": 0.08 },
-    { "image": "./background.png", "position": { "x": 12.0, "y": 1.0 }, "size": { "x": 6.5, "y": 3.0 }, "layer": "distant", "parallaxX": 0.22, "parallaxY": 0.1 },
-    { "image": "./background.png", "position": { "x": 20.0, "y": 1.8 }, "size": { "x": 7.0, "y": 3.2 }, "layer": "distant", "parallaxX": 0.26, "parallaxY": 0.12 },
-    { "image": "./background.png", "position": { "x": 29.0, "y": 2.2 }, "size": { "x": 7.5, "y": 3.2 }, "layer": "distant", "parallaxX": 0.29, "parallaxY": 0.15 },
-    { "image": "./background.png", "position": { "x": 38.0, "y": 1.4 }, "size": { "x": 7.0, "y": 3.0 }, "layer": "distant", "parallaxX": 0.24, "parallaxY": 0.1 },
-    { "image": "./background.png", "position": { "x": 46.0, "y": 0.6 }, "size": { "x": 6.0, "y": 2.8 }, "layer": "distant", "parallaxX": 0.2, "parallaxY": 0.08 },
+    { "image": "./background.webp", "position": { "x": 4.0, "y": 0.4 }, "size": { "x": 6.0, "y": 2.8 }, "layer": "distant", "parallaxX": 0.18, "parallaxY": 0.08 },
+    { "image": "./background.webp", "position": { "x": 12.0, "y": 1.0 }, "size": { "x": 6.5, "y": 3.0 }, "layer": "distant", "parallaxX": 0.22, "parallaxY": 0.1 },
+    { "image": "./background.webp", "position": { "x": 20.0, "y": 1.8 }, "size": { "x": 7.0, "y": 3.2 }, "layer": "distant", "parallaxX": 0.26, "parallaxY": 0.12 },
+    { "image": "./background.webp", "position": { "x": 29.0, "y": 2.2 }, "size": { "x": 7.5, "y": 3.2 }, "layer": "distant", "parallaxX": 0.29, "parallaxY": 0.15 },
+    { "image": "./background.webp", "position": { "x": 38.0, "y": 1.4 }, "size": { "x": 7.0, "y": 3.0 }, "layer": "distant", "parallaxX": 0.24, "parallaxY": 0.1 },
+    { "image": "./background.webp", "position": { "x": 46.0, "y": 0.6 }, "size": { "x": 6.0, "y": 2.8 }, "layer": "distant", "parallaxX": 0.2, "parallaxY": 0.08 },
     { "texture": "./platform.png", "position": { "x": 7.9, "y": -2.1 }, "size": { "x": 1.2, "y": 1.2 }, "layer": "mid", "parallaxFactor": 1.0, "offsetY": -0.1 },
     { "texture": "./platform.png", "position": { "x": 11.6, "y": -0.9 }, "size": { "x": 1.0, "y": 1.0 }, "layer": "mid", "parallaxFactor": 1.0 },
     { "texture": "./platform.png", "position": { "x": 14.5, "y": 0.1 }, "size": { "x": 1.1, "y": 1.1 }, "layer": "mid", "parallaxFactor": 1.0 },
