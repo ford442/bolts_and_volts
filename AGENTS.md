@@ -29,6 +29,7 @@ npm run build               # release WASM, TypeScript, Vite
 npm run lint                # zero warnings
 npm run test                # Vitest
 npm run test:sim            # native C++ simulation; host compiler only
+npm run check:assets        # size budget for public/ (scripts/check-asset-budget.mjs)
 npm run test:e2e            # Playwright; requires generated WASM glue
 npm run test:all            # native, unit and e2e; same glue prerequisite
 npm run preview
@@ -89,6 +90,8 @@ native tests, since the e2e suite stubs WASM.
 - Authoring/debug controls: `G` grid, `Shift+G` spacing, `H` authoring mode,
   `P` copy a snapped platform snippet, and `K` culling debug. `R` restarts,
   `C` switches character, `E` uses an ability, `1`–`9` select levels, and
-  `Escape` pauses.
+  `Escape` pauses. One-shot hotkeys take plain presses only (no Ctrl/Meta/Alt,
+  no auto-repeat: `isPlainPress`), and Space/arrows are always the game's:
+  `KeyboardInput` cancels their browser default, whatever has focus.
 - Deployment is handled by `deploy.py` after `npm run build`; inspect its
   current configuration before use. Never add or disclose credentials.
