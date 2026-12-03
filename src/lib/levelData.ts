@@ -6,7 +6,7 @@ import type { Platform } from '../wasm/loader';
  * levelValidator.ts is what reports problems). Pure, so it is unit-testable without WebGL or WASM.
  */
 
-export const BACKGROUND_URL = './background.png';
+export const BACKGROUND_URL = './background.webp';
 
 export type JsonRecord = Record<string, unknown>;
 export type Vec2 = { x: number; y: number };

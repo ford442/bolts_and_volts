@@ -14,7 +14,8 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "test:sim": "sh ./scripts/test-sim.sh",
-    "test:all": "npm run test:sim && npm run test && npm run test:e2e",
+    "check:assets": "node scripts/check-asset-budget.mjs",
+    "test:all": "npm run check:assets && npm run test:sim && npm run test && npm run test:e2e",
     "preview": "vite preview"
   },
   "dependencies": {

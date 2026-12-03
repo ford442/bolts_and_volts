@@ -147,7 +147,7 @@ export const validateLevel = (level: unknown): LevelIssue[] => {
 
   const checkImage = (path: string, value: unknown, effect: string): void => {
     if (typeof value !== 'string' || value.trim() === '') {
-      add('error', path, 'non-empty image path string, e.g. "./background.png"', value, effect);
+      add('error', path, 'non-empty image path string, e.g. "./background.webp"', value, effect);
       return;
     }
     const image = value.trim();

@@ -6,7 +6,7 @@
   "bounds": { "min": { "x": -2.0, "y": -4.2 }, "max": { "x": 46.0, "y": 6.2 } },
   "camera": { "followY": true, "verticalDeadzone": 0.9, "lookAheadY": 1.0 },
   "backgroundLayers": [
-    { "image": "./background.png", "scrollFactorX": 0.08, "scrollFactorY": 0.02, "scale": 1.5 },
+    { "image": "./background.webp", "scrollFactorX": 0.08, "scrollFactorY": 0.02, "scale": 1.5 },
     {
       "mode": "world",
       "image": "./levels/demo-pano/pano.png",
