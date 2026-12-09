@@ -22,7 +22,7 @@ const STATE_BY_ABILITY: Record<number, AbilityHudState> = {
 export const STATE_LABELS: Record<AbilityHudState, string> = { ready: 'Ready', active: 'Active', cooldown: 'Cooldown' };
 
 /**
- * What the ability overlay shows for a frame. The bar is `getAbilityCooldownPercent` as the sim reports it:
+ * What the ability overlay shows for a frame. The bar is the snapshot's ability cooldown percent as the sim reports it:
  * empty when ready, full while active, then draining to empty over the cooldown.
  */
 export const abilityHudView = (frame: Pick<FrameState, 'character' | 'abilityState' | 'abilityCooldown'>): AbilityHudView => {
