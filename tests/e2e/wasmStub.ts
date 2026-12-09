@@ -77,9 +77,6 @@ export const wasmStubSource = (scene: StubScene): string => `
       return F.HEADER_SIZE;
     }
     framePtr() { return PTR_FLOATS * 4; }
-    getPlayerPosition() { return scene.player; }
-    getPlayerSize() { return { x: 1, y: 1 }; }
-    getCameraPosition() { return scene.camera; }
     getLevelName() { return loadedName ?? scene.levelName; }
     getLevelDescription() { return scene.levelDescription; }
     setSoundCallback() {}
@@ -88,10 +85,6 @@ export const wasmStubSource = (scene: StubScene): string => `
     setCheckpointCallback(cb) { onCheckpoint = cb; }
     restoreCheckpoint(index) { stub.restored.push(index); return true; }
     switchCharacter() { stub.switches++; scene.character = scene.character === 0 ? 1 : 0; }
-    getCurrentCharacter() { return scene.character; }
-    useAbility() {}
-    getAbilityState() { return scene.abilityState; }
-    getAbilityCooldownPercent() { return scene.abilityCooldown; }
     delete() {}
   }
   export default async function createWasmModule() { return { Game, HEAPF32 }; }

@@ -1,3 +1,5 @@
 -O3
 -flto
 -sASSERTIONS=0
+--emit-tsd
+main.d.ts

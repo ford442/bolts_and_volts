@@ -5,7 +5,7 @@ import reactRefresh from 'eslint-plugin-react-refresh';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['dist/**', 'build/**', 'node_modules/**', 'src/wasm/main.js', '_codeql_detected_source_root/**'] },
+  { ignores: ['dist/**', 'build/**', 'node_modules/**', 'src/wasm/main.js', 'src/wasm/main.d.ts', '_codeql_detected_source_root/**', '.emscripten_cache/**'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

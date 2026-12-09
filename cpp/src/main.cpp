@@ -1,7 +1,15 @@
 #include "Game.hpp"
 #include <emscripten/bind.h>
 
+// The TypeScript side of this file is generated: `--emit-tsd` (cpp/emscripten-common.response) writes
+// src/wasm/main.d.ts on every WASM build, and src/wasm/loader.ts imports its types. CI fails if the committed copy is stale.
 EMSCRIPTEN_BINDINGS(WASM_Venture) {
+    emscripten::register_type<SoundCallback>("(soundName: string) => void");
+    emscripten::register_type<LevelCompleteCallback>("() => void");
+    emscripten::register_type<CheckpointCallback>("(index: number) => void");
+    // Narrowed to CoreLevel by src/wasm/loader.ts (the generated file cannot import it).
+    emscripten::register_type<LevelValue>("object");
+
     emscripten::value_object<InputState>("InputState")
         .field("left", &InputState::left)
         .field("right", &InputState::right)

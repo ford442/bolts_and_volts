@@ -5,10 +5,16 @@
 | File | Used by | Contents |
 | --- | --- | --- |
 | `emscripten-common.response` | all builds | sources, `-o src/wasm/main.js`, `-std=c++17 -Wall -Wextra -Werror`, embind, ES6 module factory `createWasmModule`, `ENVIRONMENT=web`, `FILESYSTEM=0`, the memory settings below, `DISABLE_EXCEPTION_CATCHING=1`, `EXPORTED_RUNTIME_METHODS=HEAPF32` |
-| `emscripten-release.response` | `npm run build:wasm` (and `npm run build`, CI) | `-O3 -flto -sASSERTIONS=0` |
+| `emscripten-release.response` | `npm run build:wasm` (and `npm run build`, CI) | `-O3 -flto -sASSERTIONS=0`, `--emit-tsd main.d.ts` |
 | `emscripten-debug.response` | `npm run build:wasm:debug` (and `npm run dev`) | `-O1 -g -gsource-map -sASSERTIONS=2 -sSTACK_OVERFLOW_CHECK=2` |
 
 Run as `em++ @cpp/emscripten-common.response @cpp/emscripten-<variant>.response` from the repo root (the npm scripts do this via `scripts/with-emsdk.sh`).
+
+## Generated TypeScript
+
+- **`src/wasm/main.d.ts`** is written by `--emit-tsd` (the path is relative to the `-o` file's folder) on every release build, from the `EMSCRIPTEN_BINDINGS` block in `main.cpp`. It is committed, so `tsc` and the e2e tests need no emsdk, and CI fails when a release build changes it (`git diff --exit-code`). Only the release build emits it: the debug build's `-sSTACK_OVERFLOW_CHECK=2` adds a `___set_stack_limits` export. `emscripten::val` parameters are typed with `EMSCRIPTEN_DECLARE_VAL_TYPE` + `register_type` (callbacks get their real signatures; the level is `object`, narrowed to `CoreLevel` in `src/wasm/loader.ts`). After changing the bindings, run `npm run build:wasm` and commit the new `main.d.ts`.
+- **`FrameLayout.hpp`** (and `src/game/frameLayout.ts`) come from the one spec in `scripts/gen-frame-layout.mjs`: edit it, run `node scripts/gen-frame-layout.mjs`. A unit test fails while either file is stale.
+- `--emit-tsd` runs an instrumented copy of the module in node, and its JS lands in `.emscripten_cache/js_output/` (ignored by git and ESLint).
 
 ## Toolchain pin
 
@@ -37,7 +43,7 @@ The built module reports 256 pages initial, 1024 pages maximum.
 - Staying off, on purpose: SIMD, pthreads / `SHARED_MEMORY` (no cross-origin isolation needed to host the game), exceptions (`DISABLE_EXCEPTION_CATCHING=1`; nothing in `cpp/src` throws and JSON stays in TypeScript, so revisit only if that changes) and the filesystem (`FILESYSTEM=0`).
 - All JS calls go through embind, so `ccall`/`cwrap` and `_malloc`/`_free` are not exported. If a future zero-copy snapshot needs `_malloc`, export only that.
 - `-sSTRICT=1` was trialed on 6.0.13 and not adopted: on top of these files the link fails (`entry symbol not defined: main`; the module has no `main`), so it is not a free repeat of settings already made here. Revisit only with a reason to take on that extra flag work.
-- New `.cpp` files must be added to `emscripten-common.response` (currently `main.cpp`, `Game.cpp`, `sim/Simulation.cpp`, `sim/PlatformGrid.cpp`) and, if the sim uses them, to `scripts/test-sim.sh`.
+- New `.cpp` files must be added to `emscripten-common.response` (currently `main.cpp`, `Game.cpp`, and in `sim/`: `Simulation.cpp`, `Collision.cpp`, `Movers.cpp`, `Triggers.cpp`, `Courier.cpp`, `PlatformGrid.cpp`) and, if the sim uses them, to `scripts/test-sim.sh`.
 
 ## Native simulation tests
 

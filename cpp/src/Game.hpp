@@ -5,10 +5,17 @@
 #include <string>
 #include <cstdint>
 #include <emscripten/val.h>
+#include <emscripten/wire.h>
 #include "Types.hpp"
 #include "ParticleSystem.hpp"
 #include "sim/Simulation.hpp"
 
+
+// Typed `val`s: main.cpp registers a TypeScript type for each, so the generated src/wasm/main.d.ts is precise.
+EMSCRIPTEN_DECLARE_VAL_TYPE(SoundCallback);          // (soundName: string) => void
+EMSCRIPTEN_DECLARE_VAL_TYPE(LevelCompleteCallback);  // () => void
+EMSCRIPTEN_DECLARE_VAL_TYPE(CheckpointCallback);     // (index: number) => void
+EMSCRIPTEN_DECLARE_VAL_TYPE(LevelValue);             // CoreLevel (src/lib/levelSchema.ts), already normalized
 
 // embind adapter around Simulation (cpp/src/sim): parses level values into a LevelSpec, forwards input and fixed
 // ticks, turns simulation events into particles, sounds and the level-complete callback, and packs the frame
@@ -18,11 +25,11 @@ public:
     Game();
     void update(float deltaTime);
     void handleInput(const InputState& input);
-    void setSoundCallback(emscripten::val callback);
-    void loadLevel(const emscripten::val& level);
-    void setLevelCompleteCallback(emscripten::val callback);
+    void setSoundCallback(SoundCallback callback);
+    void loadLevel(const LevelValue& level);
+    void setLevelCompleteCallback(LevelCompleteCallback callback);
     // Called with the checkpoint's index each time the player enters one (see SimEventType::CheckpointReached).
-    void setCheckpointCallback(emscripten::val callback);
+    void setCheckpointCallback(CheckpointCallback callback);
     // Re-apply a saved checkpoint after loadLevel (which always resets to the spawn). False: no such checkpoint.
     bool restoreCheckpoint(int index);
     std::string getLevelName() const;

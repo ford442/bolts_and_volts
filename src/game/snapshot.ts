@@ -1,39 +1,12 @@
 import type { Vec2 } from '../wasm/loader';
 
+import { FRAME } from './frameLayout';
+
 /**
- * Float layout of the per-frame snapshot written by `Game::captureFrame()`.
- * Mirrors `FrameLayout` in cpp/src/Types.hpp — change both together. Only what moves or changes state is in it:
- * platforms, goals and launchers are static for the life of a `loadLevel`, so the loop draws the arrays it passed in
- * (`SceneAssets` in loop.ts), except that a moving platform's current centre arrives in the movers block, keyed by
- * its platform index. Header slots 12-13 (the old platform and goal counts) and 19 are reserved.
+ * Snapshot layout (`FRAME`): generated, with cpp/src/FrameLayout.hpp, from the one spec in scripts/gen-frame-layout.mjs.
+ * Header slots 12-13 (the old platform and goal counts) and 19 are reserved.
  */
-export const FRAME = {
-  PLAYER_X: 0,
-  PLAYER_Y: 1,
-  PLAYER_W: 2,
-  PLAYER_H: 3,
-  CAMERA_X: 4,
-  CAMERA_Y: 5,
-  ANIM_STATE: 6,
-  ANIM_FRAME: 7,
-  FACING_LEFT: 8,
-  CHARACTER: 9,
-  ABILITY_STATE: 10,
-  ABILITY_COOLDOWN: 11,
-  PARTICLE_COUNT: 14,
-  HAZARD_COUNT: 15,
-  /** 0 or 1. */
-  PAYLOAD_COUNT: 16,
-  TERMINAL_COUNT: 17,
-  /** Moving platforms. */
-  MOVER_COUNT: 18,
-  HEADER_SIZE: 20,
-  /** Hazards, payload, terminals: x, y, w, h, flag. */
-  ENTITY_STRIDE: 5,
-  /** Movers, after the terminals: platform index (into the level's platforms), x, y (current centre). */
-  MOVER_STRIDE: 3,
-  PARTICLE_STRIDE: 4,
-} as const;
+export { FRAME };
 
 /** `PlayerState` in cpp/src/Types.hpp. */
 export const AnimState = { Idle: 0, Run: 1, Jump: 2, Fall: 3 } as const;

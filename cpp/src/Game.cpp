@@ -143,15 +143,15 @@ Game::Game() {
     sim.loadLevel(defaultLevel());
 }
 
-void Game::setSoundCallback(val callback) {
+void Game::setSoundCallback(SoundCallback callback) {
     soundCallback = callback;
 }
 
-void Game::setLevelCompleteCallback(val callback) {
+void Game::setLevelCompleteCallback(LevelCompleteCallback callback) {
     levelCompleteCallback = callback;
 }
 
-void Game::setCheckpointCallback(val callback) {
+void Game::setCheckpointCallback(CheckpointCallback callback) {
     checkpointCallback = callback;
 }
 
@@ -167,7 +167,7 @@ void Game::playSound(const std::string& soundName) {
     }
 }
 
-void Game::loadLevel(const val& level) {
+void Game::loadLevel(const LevelValue& level) {
     if (level.isNull() || level.isUndefined()) return;
 
     LevelSpec spec;
