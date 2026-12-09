@@ -23,5 +23,5 @@ void main() {
     u_camera_position.y * u_scroll_factor.y * 0.05 + u_offset_y * 0.05
   );
   uv += scrollOffset;
-  outColor = texture(u_texture, uv);
+  outColor = texture(u_texture, uv); // premultiplied, like every texture (src/gl/textures.ts)
 }

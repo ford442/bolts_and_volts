@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FIXED_STEP, MAX_STEPS_PER_FRAME, advanceAccumulator, applyMovers, startGameLoop, type GameLoopOptions, type LoopRenderer } from '../../src/game/loop';
 import { FRAME } from '../../src/game/snapshot';
-import type { ContextStatus, TextureObject } from '../../src/gl/renderer';
+import type { ContextStatus } from '../../src/gl/context';
+import type { Scene } from '../../src/gl/scene';
+import type { TextureObject } from '../../src/gl/textures';
 
 /** Feed frame durations (ms) through the accumulator; return the step count of each frame. */
 const run = (framesMs: number[], onStep: () => void = () => {}): number[] => {
@@ -116,7 +118,7 @@ describe('startGameLoop and WebGL context loss', () => {
     const emit = (status: ContextStatus) => { lost = status === 'lost'; for (const l of listeners) l(status); };
     const renderer = {
       draws: 0,
-      drawScene() { this.draws++; },
+      drawScene(_scene: Scene) { this.draws++; },
       isContextLost: () => lost,
       onContextChange: (l: (status: ContextStatus) => void) => { listeners.add(l); return () => listeners.delete(l); },
     };
@@ -137,19 +139,21 @@ describe('startGameLoop and WebGL context loss', () => {
 
   it('passes the snapshot animation frame, ability and character directly to the renderer', () => {
     const { renderer, heap, stop } = setup();
-    const draw = vi.fn();
-    renderer.drawScene = draw;
+    // The loop reuses one Scene object, so copy what each call saw.
+    const seen: unknown[] = [];
+    renderer.drawScene = (scene: Scene) => {
+      seen.push({ animation: { ...scene.player.animation }, abilityState: scene.player.abilityState, character: scene.player.character });
+    };
     heap[FRAME.ANIM_STATE] = 3;
     heap[FRAME.ANIM_FRAME] = 7;
     heap[FRAME.ABILITY_STATE] = 1;
     heap[FRAME.CHARACTER] = 1;
     frame(0);
-    expect(draw.mock.calls[0][10]).toEqual({ state: 3, frame: 7, facingLeft: false });
-    expect(draw.mock.calls[0].slice(17)).toEqual([1, 1]);
+    expect(seen[0]).toEqual({ animation: { state: 3, frame: 7, facingLeft: false }, abilityState: 1, character: 1 });
     heap[FRAME.ABILITY_STATE] = 2;
     heap[FRAME.CHARACTER] = 0;
     frame(1000 / 60);
-    expect(draw.mock.calls[1].slice(17)).toEqual([2, 0]);
+    expect(seen[1]).toMatchObject({ abilityState: 2, character: 0 });
     stop();
   });
 

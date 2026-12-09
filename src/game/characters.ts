@@ -1,4 +1,4 @@
-import type { Tint } from '../gl/renderer';
+import type { Tint } from '../gl/sprites';
 
 /**
  * How each dog is presented. The ids are `CharacterType` in cpp/src/Types.hpp (the snapshot's `character`),

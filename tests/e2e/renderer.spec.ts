@@ -34,7 +34,7 @@ type Rig = {
       character?: number;
     };
     whitePlatforms?: boolean;
-    /** Hazards / payload / terminals, as `drawScene`'s `entities` (`{ position, size, flag }` boxes). */
+    /** Hazards / payload / terminals, as the scene's `entities` (`{ position, size, flag }` boxes). */
     entities?: { hazards?: unknown[]; payloads?: unknown[]; terminals?: unknown[] };
   }): Frame;
 };
@@ -45,8 +45,9 @@ declare global {
 /** Build a Renderer on a fresh 320x180 canvas inside the page and expose it as `window.__rig`. */
 async function createRig(page: Page) {
   await page.evaluate(async () => {
-    const [{ Renderer }, vs, fs, bvs, bfs] = await Promise.all([
+    const [{ Renderer }, { emptyScene }, vs, fs, bvs, bfs] = await Promise.all([
       import('/src/gl/renderer.ts'),
+      import('/src/gl/scene.ts'),
       import('/src/gl/shaders/tex.vert.glsl?raw').then((m) => m.default),
       import('/src/gl/shaders/tex.frag.glsl?raw').then((m) => m.default),
       import('/src/gl/shaders/background.vert.glsl?raw').then((m) => m.default),
@@ -86,14 +87,19 @@ async function createRig(page: Page) {
       const playerTexture = opts.player?.sheet
         ? (opts.player.sheet === 'full' ? fullSheet : legacySheet)
         : (opts.player?.color === 'red' ? red : white);
-      renderer.drawScene(
-        { x: 0, y: 0 }, { x: 0, y: 0 }, { x: 1, y: 1 },
-        (opts.platforms ?? []) as never[], [], opts.player ? playerTexture : null, opts.whitePlatforms ? white : null, [],
-        { distant: [], mid: [], foreground: [] }, [], opts.player ? { state: opts.player.state ?? 0, frame: opts.player.frame ?? 0, facingLeft: false } : null,
-        (opts.goals ?? []) as never[], opts.player?.tint, null, false,
-        { hazards: [], payloads: [], terminals: [], ...opts.entities } as never, [],
-        opts.player?.abilityState, opts.player?.character,
-      );
+      const scene = emptyScene();
+      scene.platforms = (opts.platforms ?? []) as never[];
+      scene.platformTexture = opts.whitePlatforms ? white : null;
+      scene.goals = (opts.goals ?? []) as never[];
+      scene.entities = { hazards: [], payloads: [], terminals: [], ...opts.entities } as never;
+      if (opts.player) {
+        scene.player.texture = playerTexture;
+        scene.player.animation = { state: opts.player.state ?? 0, frame: opts.player.frame ?? 0, facingLeft: false };
+        scene.player.tint = opts.player.tint;
+        scene.player.abilityState = opts.player.abilityState ?? 0;
+        scene.player.character = opts.player.character ?? 0;
+      }
+      renderer.drawScene(scene);
       // The drawing buffer is only valid until the end of the task, so read it back right away.
       const pixels = new Uint8Array(canvas.width * canvas.height * 4);
       gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
@@ -491,4 +497,66 @@ test('after a context loss and restore, the same renderer draws the same frame a
   close(result.after.goal, result.before.goal); // solid textures too
   close(result.before.hazard, [214, 59, 48]);
   close(result.after.hazard, result.before.hazard); // atlas texture and fixed UVs survive restoration
+});
+
+test('the player sheet foot metadata matches the transparent rows under the feet in wazzy_spritesheet.png', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { animationMap } = await import('/src/gl/sprites.ts');
+    const image = new Image();
+    image.src = '/wazzy_spritesheet.png';
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+    ctx.drawImage(image, 0, 0);
+    const measured: Record<string, number[]> = {};
+    const declared: Record<string, readonly number[]> = {};
+    for (const [name, animation] of Object.entries(animationMap)) {
+      const { row, frames, frameSize } = animation;
+      if ((row + 1) * frameSize.y > image.height) continue; // not in this sheet: animationForState falls back to jump
+      declared[name] = animation.footPx;
+      measured[name] = [];
+      for (let f = 0; f < frames; f++) {
+        const data = ctx.getImageData(f * frameSize.x, row * frameSize.y, frameSize.x, frameSize.y).data;
+        let bottommost = -1;
+        for (let y = frameSize.y - 1; y >= 0 && bottommost < 0; y--) {
+          for (let x = 0; x < frameSize.x; x++) {
+            if (data[(y * frameSize.x + x) * 4 + 3] > 10) { bottommost = y; break; }
+          }
+        }
+        measured[name].push(bottommost < 0 ? 0 : frameSize.y - 1 - bottommost);
+      }
+    }
+    return { measured, declared };
+  });
+  expect(Object.keys(result.measured)).toEqual(['idle', 'run', 'jump']);
+  expect(result.declared).toEqual(result.measured);
+});
+
+test('platforms tile the texture along their width instead of stretching it', async ({ page }) => {
+  await createRig(page);
+  const columns = await page.evaluate(async () => {
+    const rig = window.__rig!;
+    const { emptyScene } = await import('/src/gl/scene.ts');
+    // Left half black, right half white: one tile per PLATFORM_TILE_WIDTH (2) world units.
+    const c = document.createElement('canvas');
+    c.width = 2; c.height = 1;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 1, 1);
+    ctx.fillStyle = '#fff'; ctx.fillRect(1, 0, 1, 1);
+    const halves = await (rig.renderer as unknown as { loadTexture(url: string, o: object): Promise<unknown> })
+      .loadTexture(c.toDataURL('image/png'), { repeat: true });
+    const scene = emptyScene();
+    scene.platformTexture = halves as never;
+    scene.platforms = [{ position: { x: 0, y: 0 }, size: { x: 8, y: 1 } }];
+    (rig.renderer as unknown as { drawScene(s: unknown): void }).drawScene(scene);
+    const { gl, canvas } = rig;
+    const pixels = new Uint8Array(canvas.width * 4);
+    gl.readPixels(0, canvas.height >> 1, canvas.width, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    // 32 px per world unit: sample the middle of each world unit from x = -4 to 4.
+    return Array.from({ length: 8 }, (_, unit) => pixels[(Math.round((unit + 0.5 + 1) * 32)) * 4]);
+  });
+  // Four tiles of [black, white], not one stretched [black x4, white x4].
+  expect(columns).toEqual([0, 255, 0, 255, 0, 255, 0, 255]);
 });

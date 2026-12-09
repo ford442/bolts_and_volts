@@ -1,5 +1,6 @@
 import React, { useRef, useEffect, useState } from 'react';
-import { Renderer, type BackgroundLayer, type DecorLayers } from '../gl/renderer';
+import { Renderer } from '../gl/renderer';
+import type { BackgroundLayer, DecorLayers } from '../gl/scene';
 import { loadWasmModule, type Game } from '../wasm/loader';
 import { AudioManager } from '../audio/AudioManager';
 import { DEFAULT_LEVELS, normalizeLevelManifest, resolveLevelEntry, resolveMusicUrl, type LevelManifestEntry } from '../lib/levelManifest';
@@ -270,7 +271,8 @@ const GameCanvas = () => {
         applyPendingSize();
         const [playerTexture, platformTexture] = await Promise.all([
           renderer.loadTexture(WAZZY_SPRITESHEET_URL),
-          renderer.loadTexture(PLATFORM_TEXTURE_URL),
+          // Tiled along each platform (REPEAT), see platformTiles in gl/sprites.ts.
+          renderer.loadTexture(PLATFORM_TEXTURE_URL, { repeat: true }),
           renderer.loadEntityAtlas(),
         ]);
         // Geometry starts as the level a new Game holds (Game.cpp defaultLevel) and changes only with loadLevel.

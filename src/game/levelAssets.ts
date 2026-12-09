@@ -1,4 +1,6 @@
-import type { BackgroundLayer, DecorItem, DecorLayers, Renderer, TextureObject } from '../gl/renderer';
+import type { Renderer } from '../gl/renderer';
+import type { BackgroundLayer, DecorItem, DecorLayers } from '../gl/scene';
+import type { TextureObject } from '../gl/textures';
 import type { BackgroundLayerConfig, DecorConfig } from '../lib/levelData';
 
 export const EMPTY_DECOR_LAYERS: DecorLayers = { distant: [], mid: [], foreground: [] };

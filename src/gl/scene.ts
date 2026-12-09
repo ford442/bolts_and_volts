@@ -1,0 +1,340 @@
+import type { FlagBox, ParticleView, PlayerAnimation } from '../game/snapshot';
+import { AbilityState } from '../game/snapshot';
+import type { AuthoringOverlay } from '../lib/authoring';
+import { boxOverlapsRect, CULL_DEBUG_INSET, CULL_MARGIN, emptyCullStats, insetRect, visibleRect, type CullStats, type Rect } from '../lib/culling';
+import type { DecorLayerName } from '../lib/levelData';
+import { paintAuthoringOverlay, paintCullRect, QuadPainter, type OverlayTextures } from './overlays';
+import type { ParallaxDraw } from './programs';
+import { newSpriteInstance, spriteAt, SpriteBatch } from './spriteBatch';
+import { animationForState, ENTITY_ATLAS_RECTS, footOffset, NO_TINT, platformTiles, type EntityAtlasState, type Tint } from './sprites';
+import type { TextureObject } from './textures';
+
+/**
+ * Scene composition: what one frame shows (`Scene`) turned into sprites, in paint order, in a `SpriteBatch`. No GL
+ * here; full-screen parallax layers, which use the other program, go through the `drawParallax` callback, which must
+ * draw the sprites batched so far first.
+ */
+
+type Vec2 = { x: number; y: number };
+export type Box = { position: Vec2; size: Vec2 };
+
+/** Opacity applied to the player, its payload and particles while level-authoring mode is on. */
+const AUTHORING_DIM_ALPHA = 0.3;
+/** One-way platforms use the platform texture, see-through, so they read as "you can jump up through this". */
+const ONE_WAY_PLATFORM_ALPHA = 0.6;
+
+/** Full-screen camera-parallax quad (the original background layer kind). */
+export type ParallaxBackgroundLayer = ParallaxDraw & { mode: 'parallax' };
+
+/**
+ * A painted image placed at a fixed rectangle in world space, so platforms can be authored
+ * against it. `parallaxX/Y` of 1 keep it locked to the world; smaller values let it drift
+ * slowly while staying aligned whenever the camera is at the image's centre.
+ */
+export type WorldBackgroundLayer = {
+  mode: 'world';
+  texture: TextureObject;
+  /** Centre of the image, world units. */
+  position: Vec2;
+  /** Full width/height, world units. */
+  size: Vec2;
+  parallaxX: number;
+  parallaxY: number;
+};
+
+export type BackgroundLayer = ParallaxBackgroundLayer | WorldBackgroundLayer;
+
+export type DecorItem = {
+  position: Vec2;
+  size: Vec2;
+  texture: TextureObject;
+  layer: DecorLayerName;
+  parallaxX: number;
+  parallaxY: number;
+  offsetY: number;
+  frameCoord: Vec2;
+  frameSize: Vec2;
+};
+
+export type DecorLayers = Record<DecorLayerName, DecorItem[]>;
+export const emptyDecorLayers = (): DecorLayers => ({ distant: [], mid: [], foreground: [] });
+
+/** Courier entities from the frame snapshot. The arrays are the snapshot's own (refilled in place every frame). */
+export type SceneEntities = {
+  /** `flag`: enabled. */
+  hazards: FlagBox[];
+  /** Zero or one entry; `flag`: carried. */
+  payloads: FlagBox[];
+  /** `flag`: used. */
+  terminals: FlagBox[];
+};
+
+export type ScenePlayer = {
+  position: Vec2;
+  size: Vec2;
+  /** Null: no player drawn. */
+  texture: TextureObject | null;
+  animation: PlayerAnimation | null;
+  /** This instance's own tint, so nothing drawn after the player can pick it up. */
+  tint: Tint;
+  abilityState: number;
+  character: number;
+};
+
+/** Everything one frame draws. The game loop keeps one and refreshes its fields every frame. */
+export type Scene = {
+  camera: Vec2;
+  backgroundLayers: readonly BackgroundLayer[];
+  decorLayers: DecorLayers;
+  platforms: readonly (Box & { oneWay?: boolean })[];
+  /** Index-aligned with `platforms`; false: collides but is not drawn. */
+  platformVisualFlags: readonly boolean[];
+  /** Null: platforms are not drawn. */
+  platformTexture: TextureObject | null;
+  goals: readonly Box[];
+  launchers: readonly Box[];
+  entities: SceneEntities;
+  player: ScenePlayer;
+  particles: readonly ParticleView[];
+  authoring: AuthoringOverlay | null;
+  /** Shrink the cull rect inside the screen and outline it. */
+  cullDebug: boolean;
+};
+
+export const emptyScene = (): Scene => ({
+  camera: { x: 0, y: 0 },
+  backgroundLayers: [],
+  decorLayers: emptyDecorLayers(),
+  platforms: [],
+  platformVisualFlags: [],
+  platformTexture: null,
+  goals: [],
+  launchers: [],
+  entities: { hazards: [], payloads: [], terminals: [] },
+  player: {
+    position: { x: 0, y: 0 },
+    size: { x: 1, y: 1 },
+    texture: null,
+    animation: null,
+    tint: NO_TINT,
+    abilityState: AbilityState.Ready,
+    character: 0,
+  },
+  particles: [],
+  authoring: null,
+  cullDebug: false,
+});
+
+/** Solid colours the composer draws with (the renderer creates them). */
+export type SceneTextures = OverlayTextures & {
+  white: TextureObject;
+  goal: TextureObject;
+  collisionPlayer: TextureObject;
+  collisionPlatform: TextureObject;
+  hazard: TextureObject;
+  hazardOff: TextureObject;
+  payload: TextureObject;
+  terminal: TextureObject;
+  terminalUsed: TextureObject;
+  launcher: TextureObject;
+};
+
+/** The world-space view: its size, and world units per CSS pixel (for constant-width overlay lines). */
+export type SceneView = { worldWidth: number; worldHeight: number; px: number };
+
+export class SceneComposer {
+  readonly batch = new SpriteBatch<TextureObject>();
+  private readonly sprite = newSpriteInstance();
+  private readonly painter = new QuadPainter(this.batch, newSpriteInstance());
+  private readonly platformVisible: boolean[] = [];
+  private cullStats: CullStats = emptyCullStats();
+  /** The optional entity atlas (entities.png); null: solid fallback colours. */
+  entityAtlas: TextureObject | null = null;
+  /** Red player / green platform collision boxes. */
+  collisionDebug = false;
+
+  private readonly textures: SceneTextures;
+  private readonly drawParallax: (layer: ParallaxBackgroundLayer) => void;
+
+  constructor(textures: SceneTextures, drawParallax: (layer: ParallaxBackgroundLayer) => void) {
+    this.textures = textures;
+    this.drawParallax = drawParallax;
+  }
+
+  /** Zero the counters (a frame that draws nothing). */
+  resetCullStats(): void {
+    this.cullStats = emptyCullStats();
+  }
+
+  /** Drawn / total counters from the most recent `compose`. */
+  getCullStats(): CullStats {
+    return this.cullStats;
+  }
+
+  /** Push `scene` into the batch, in paint order. The caller draws what is left in the batch afterwards. */
+  compose(scene: Scene, view: SceneView): void {
+    const stats = (this.cullStats = emptyCullStats());
+    const batch = this.batch;
+    const textures = this.textures;
+    const { camera, platforms } = scene;
+    batch.reset();
+    for (const layer of scene.backgroundLayers) {
+      if (layer.mode === 'world') this.pushWorldLayer(camera, layer, view);
+      else this.drawParallax(layer);
+    }
+
+    // Render-only visible-rect culling: physics never sees this rect (its broadphase is a grid over the whole level,
+    // cpp/src/sim/PlatformGrid). In cull-debug mode the rect is shrunk inside the screen so items visibly drop out
+    // before reaching the edge. Sprites are culled here, on the CPU, before they reach the instance buffer.
+    let cullRect: Rect = visibleRect(camera, { x: view.worldWidth, y: view.worldHeight }, CULL_MARGIN);
+    if (scene.cullDebug) cullRect = insetRect(cullRect, CULL_DEBUG_INSET);
+    const platformVisible = this.platformVisible;
+    platformVisible.length = platforms.length;
+    for (let i = 0; i < platforms.length; i++) {
+      platformVisible[i] = boxOverlapsRect(platforms[i].position, platforms[i].size, cullRect);
+      if (platformVisible[i]) stats.platforms.drawn++;
+    }
+    stats.platforms.total = platforms.length;
+
+    this.pushDecor(camera, scene.decorLayers.distant, cullRect);
+
+    const platformTexture = scene.platformTexture;
+    if (platformTexture) {
+      for (let i = 0; i < platforms.length; i++) {
+        if (scene.platformVisualFlags[i] === false || !platformVisible[i]) continue;
+        const { position, size, oneWay } = platforms[i];
+        const s = spriteAt(this.sprite, position.x, position.y, size.x, size.y, platformTexture);
+        // Repeat the texture along the platform (REPEAT wrap) instead of stretching one copy over any width.
+        s.frameW = platformTexture.width * platformTiles(size.x);
+        if (oneWay === true) s.alpha = ONE_WAY_PLATFORM_ALPHA;
+        batch.push(platformTexture, s);
+      }
+    }
+
+    this.pushDecor(camera, scene.decorLayers.mid, cullRect);
+
+    // Goals: bright boxes, so the player has a clear target. Triggers, drawn over platforms and under the player.
+    stats.goals.total = scene.goals.length;
+    for (const goal of scene.goals) {
+      if (this.pushBox(goal, textures.goal, 1, cullRect)) stats.goals.drawn++;
+    }
+
+    // Launchers, terminals and hazards are triggers: over platforms, under the player.
+    const { entities } = scene;
+    stats.entities.total = entities.hazards.length + entities.payloads.length + entities.terminals.length + scene.launchers.length;
+    const pushEntity = (box: Box, fallback: TextureObject, alpha: number, state?: EntityAtlasState) => {
+      const atlas = state ? this.entityAtlas : null;
+      const texture = atlas ?? fallback;
+      const s = spriteAt(this.sprite, box.position.x, box.position.y, box.size.x, box.size.y, texture);
+      s.alpha = alpha;
+      if (atlas && state) {
+        const rect = ENTITY_ATLAS_RECTS[state];
+        s.frameX = rect.x; s.frameY = rect.y;
+        s.frameW = rect.width; s.frameH = rect.height;
+      }
+      if (batch.pushIfVisible(texture, s, cullRect)) stats.entities.drawn++;
+    };
+    for (const launcher of scene.launchers) pushEntity(launcher, textures.launcher, 1);
+    for (const terminal of entities.terminals) {
+      pushEntity(terminal, terminal.flag ? textures.terminalUsed : textures.terminal, 1, terminal.flag ? 'terminalUsed' : 'terminal');
+    }
+    for (const hazard of entities.hazards) {
+      pushEntity(hazard, hazard.flag ? textures.hazard : textures.hazardOff, 1, hazard.flag ? 'hazard' : 'hazardOff');
+    }
+
+    // Authoring mode: fade the player, its debug box, the payload and particles so platforms and the background stay readable.
+    const dimAlpha = scene.authoring?.strongOutlines === true ? AUTHORING_DIM_ALPHA : 1;
+
+    const player = scene.player;
+    if (player.texture && player.animation) {
+      const texture = player.texture;
+      const animation = animationForState(player.animation.state, player.abilityState, player.character, texture.height);
+      const frame = player.animation.frame % animation.frames;
+      // Lowered by the frame's transparent rows under the feet (sprite metadata), so the feet meet the box bottom.
+      const y = player.position.y - footOffset(animation, frame, player.size.y);
+      const s = spriteAt(this.sprite, player.position.x, y, player.size.x, player.size.y, texture);
+      s.frameX = frame * animation.frameSize.x; s.frameY = animation.row * animation.frameSize.y;
+      s.frameW = animation.frameSize.x; s.frameH = animation.frameSize.y;
+      s.flip = player.animation.facingLeft;
+      s.alpha = dimAlpha;
+      s.tintR = player.tint[0]; s.tintG = player.tint[1]; s.tintB = player.tint[2]; s.tintDesaturate = player.tint[3];
+      batch.push(texture, s);
+
+      if (this.collisionDebug) this.pushBox(player, textures.collisionPlayer, dimAlpha, null);
+    }
+
+    // The payload goes over the player: when carried it sits on top of the collision box.
+    for (const payload of entities.payloads) pushEntity(payload, textures.payload, dimAlpha, payload.flag ? 'payloadCarried' : 'payload');
+
+    stats.particles.total = scene.particles.length;
+    for (const p of scene.particles) {
+      const s = spriteAt(this.sprite, p.position.x, p.position.y, p.size, p.size, textures.white);
+      s.alpha = dimAlpha;
+      if (batch.pushIfVisible(textures.white, s, cullRect)) stats.particles.drawn++;
+    }
+
+    this.pushDecor(camera, scene.decorLayers.foreground, cullRect);
+
+    // Debug collision boxes: platforms green (the player's red box went in with the player).
+    if (this.collisionDebug) {
+      for (let i = 0; i < platforms.length; i++) {
+        if (platformVisible[i]) this.pushBox(platforms[i], textures.collisionPlatform, 1, null);
+      }
+    }
+
+    if (scene.authoring) {
+      paintAuthoringOverlay(this.painter, scene.authoring, { camera, ...view }, platforms, platformVisible, textures);
+    }
+    if (scene.cullDebug) paintCullRect(this.painter, cullRect, view.px, textures.snap);
+  }
+
+  /** Solid quad (goals, debug boxes), culled against `rect` when given. */
+  private pushBox(box: Box, texture: TextureObject, alpha: number, rect: Rect | null): boolean {
+    const s = spriteAt(this.sprite, box.position.x, box.position.y, box.size.x, box.size.y, texture);
+    s.alpha = alpha;
+    if (rect) return this.batch.pushIfVisible(texture, s, rect);
+    this.batch.push(texture, s);
+    return true;
+  }
+
+  private pushWorldLayer(camera: Vec2, layer: WorldBackgroundLayer, view: SceneView): void {
+    // Parallax pivots on the image centre: effective camera = centre + (camera - centre) * factor.
+    // factor 1 is identical to the world camera; the image is exactly aligned when the camera sits at its centre.
+    const effectiveX = layer.position.x + (camera.x - layer.position.x) * layer.parallaxX;
+    const effectiveY = layer.position.y + (camera.y - layer.position.y) * layer.parallaxY;
+    // Cheap cull: skip the draw when the image rectangle is entirely off screen.
+    const dx = Math.abs(layer.position.x - effectiveX);
+    const dy = Math.abs(layer.position.y - effectiveY);
+    if (dx > (layer.size.x + view.worldWidth) / 2 || dy > (layer.size.y + view.worldHeight) / 2) return;
+    // The whole batch shares one camera uniform, so move the quad by (camera - effective camera) instead.
+    const s = spriteAt(
+      this.sprite,
+      layer.position.x + camera.x - effectiveX,
+      layer.position.y + camera.y - effectiveY,
+      layer.size.x,
+      layer.size.y,
+      layer.texture,
+    );
+    this.batch.push(layer.texture, s);
+  }
+
+  private pushDecor(camera: Vec2, items: readonly DecorItem[], cullRect: Rect): void {
+    for (const item of items) {
+      this.cullStats.decor.total++;
+      // Decor is drawn against a parallax-scaled camera and nudged down by offsetY. With one camera uniform for the
+      // whole batch, the quad moves by (camera - camera * parallax) instead, which also makes the plain view rect the
+      // right cull rect for it (the same test as `parallaxRect` around the scaled camera).
+      const s = spriteAt(
+        this.sprite,
+        item.position.x + camera.x * (1 - item.parallaxX),
+        item.position.y - item.offsetY + camera.y * (1 - item.parallaxY),
+        item.size.x,
+        item.size.y,
+        item.texture,
+      );
+      s.frameX = item.frameCoord.x; s.frameY = item.frameCoord.y;
+      s.frameW = item.frameSize.x; s.frameH = item.frameSize.y;
+      if (this.batch.pushIfVisible(item.texture, s, cullRect)) this.cullStats.decor.drawn++;
+    }
+  }
+}
