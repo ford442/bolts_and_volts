@@ -1,16 +1,29 @@
+import * as v from 'valibot';
+import {
+  BACKGROUND_MODE_ONLY_KEYS,
+  LevelSchema,
+  META_KEYS,
+  backgroundLayerFor,
+  isPlainObject,
+  unwrap,
+  type Hint,
+  type Severity,
+} from './levelSchema';
+
 /**
  * Authoring-time level JSON validator.
  *
- * The loaders in `GameCanvas.tsx` are deliberately lenient: bad entries are skipped and
- * missing values fall back to defaults so a broken level still boots. That makes typos
- * invisible. This module walks the same raw JSON and reports everything the loaders would
- * silently drop or default, with a field path, what was expected and what was found.
+ * The loader (`normalizeLevelData`) is deliberately lenient: bad entries are skipped and missing values fall back to
+ * defaults so a broken level still boots. That makes typos invisible. This module walks the same raw JSON against the
+ * level schema (levelSchema.ts) and reports everything the loader would silently drop or default, with a field path,
+ * what was expected and what was found. Structural issues (types, shapes, missing or unknown keys) come from the
+ * schema and its hints; `RULES` below adds the checks that need more than one field.
  *
  * It is pure (no DOM, no console) so it can be unit tested; `reportLevelIssues` does the logging.
  * It never changes what gets loaded.
  */
 
-export type LevelIssueSeverity = 'error' | 'warning';
+export type LevelIssueSeverity = Severity;
 
 export type LevelIssue = {
   severity: LevelIssueSeverity;
@@ -22,37 +35,7 @@ export type LevelIssue = {
   effect: string;
 };
 
-type JsonRecord = Record<string, unknown>;
-
-const isRecord = (value: unknown): value is JsonRecord =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-const isFiniteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
-
-const TOP_LEVEL_KEYS = [
-  'name', 'description', 'author', 'spawn', 'bounds', 'killY', 'camera', 'platforms', 'goals', 'checkpoints',
-  'hazards', 'payload', 'terminals', 'launchers', 'backgroundLayers', 'decor',
-];
-const PLATFORM_KEYS = ['position', 'size', 'visual', 'oneWay', 'patrol', 'label'];
-const PLATFORM_PATROL_KEYS = ['x0', 'y0', 'x1', 'y1', 'speed'];
-const LAUNCHER_KEYS = ['position', 'size', 'velocity', 'label'];
-const GOAL_KEYS = ['position', 'size', 'label'];
-const CHECKPOINT_KEYS = ['position', 'size', 'label'];
-const CAMERA_KEYS = ['followY', 'verticalDeadzone', 'lookAheadY'];
-const HAZARD_KEYS = ['position', 'size', 'patrol', 'label'];
-const PATROL_KEYS = ['x0', 'x1', 'speed'];
-const PAYLOAD_KEYS = ['position', 'size', 'label'];
-const TERMINAL_KEYS = ['position', 'size', 'disablesHazard', 'label'];
-const BACKGROUND_LAYER_KEYS = [
-  'image', 'mode', 'scrollFactorX', 'scrollFactorY', 'scale', 'offsetY',
-  'position', 'size', 'parallaxX', 'parallaxY', 'label',
-];
-const PARALLAX_ONLY_KEYS = ['scrollFactorX', 'scrollFactorY', 'scale', 'offsetY'];
-const WORLD_ONLY_KEYS = ['position', 'size', 'parallaxX', 'parallaxY'];
-const DECOR_KEYS = [
-  'image', 'texture', 'position', 'size', 'layer', 'parallaxFactor', 'parallax',
-  'parallaxX', 'parallaxY', 'scrollFactorX', 'scrollFactorY', 'uv', 'offsetY', 'label',
-];
-const DECOR_LAYERS = ['distant', 'far', 'mid', 'foreground', 'front'];
+type Vec = { x: number; y: number };
 
 /** Human-readable description of a value for the "found" half of a message. */
 export const describeValue = (value: unknown): string => {
@@ -95,484 +78,330 @@ const suggestKey = (key: string, allowed: string[]): string | null => {
 
 const joinPath = (parent: string, key: string): string => (parent ? `${parent}.${key}` : key);
 
-export const validateLevel = (level: unknown): LevelIssue[] => {
-  const issues: LevelIssue[] = [];
-  const add = (severity: LevelIssueSeverity, path: string, expected: string, found: unknown, effect: string): void => {
-    issues.push({ severity, path, expected, found: describeValue(found), effect });
-  };
+/** "expected ..." text for a schema without an `expected` hint. */
+const defaultExpected = (base: { type: string; options?: readonly unknown[] }): string => {
+  switch (base.type) {
+    case 'number': return 'finite number';
+    case 'boolean': return 'boolean';
+    case 'string': return 'string';
+    case 'picklist': return `one of: ${(base.options ?? []).join(', ')}`;
+    default: return 'a valid value';
+  }
+};
 
-  const checkUnknownKeys = (path: string, obj: JsonRecord, allowed: string[]): void => {
-    for (const key of Object.keys(obj)) {
-      if (allowed.includes(key)) continue;
-      const suggestion = suggestKey(key, allowed);
-      add(
-        'warning',
-        joinPath(path, key),
-        `one of: ${allowed.join(', ')}`,
-        `unknown key "${key}"`,
-        suggestion ? `ignored — did you mean "${suggestion}"?` : 'ignored',
-      );
-    }
-  };
+/**
+ * A node the walker has checked. `value` is the checked value when it matched its schema, `null` when it did not, and
+ * `undefined` when it was absent; for an object, `fields` holds each entry's own result even when one failed.
+ */
+type Node = { path: string; raw: unknown; value: unknown; fields: Record<string, unknown>; parent: unknown };
 
-  /** Checks `{x, y}` finite numbers; reports each bad axis with its own path. Returns the vec if fully valid. */
-  const checkVec2 = (
-    path: string,
-    value: unknown,
-    severity: LevelIssueSeverity,
-    effect: string,
-  ): { x: number; y: number } | null => {
-    if (!isRecord(value)) {
-      add(severity, path, '{ "x": number, "y": number }', value, effect);
-      return null;
+type Walk = {
+  add: (severity: Severity, path: string, expected: string, found: unknown, effect: string) => void;
+  /** The checked value at a concrete path (see `Node.value`). */
+  valueAt: (path: string) => unknown;
+  root: Record<string, unknown>;
+  // What later rules need from earlier ones.
+  spawn: Vec | null;
+  bounds: { min: Vec; max: Vec } | null;
+  followY: boolean;
+  /** For each hazard in the array: its index among the hazards the loader keeps, or null when it is dropped. */
+  keptHazardIndex: (number | null)[];
+};
+
+type Rule = (node: Node, walk: Walk) => void;
+
+const outsideBounds = (walk: Walk, point: Vec): boolean =>
+  walk.bounds !== null && (point.x < walk.bounds.min.x || point.x > walk.bounds.max.x || point.y < walk.bounds.min.y || point.y > walk.bounds.max.y);
+
+/** Warn about a box whose size is valid but not positive. */
+const positiveSize = (effect: string, severity: () => Severity = () => 'warning'): Rule => (node, walk) => {
+  const size = node.value as Vec | null | undefined;
+  if (size && (size.x <= 0 || size.y <= 0)) walk.add(severity(), node.path, 'width and height > 0', `(${size.x}, ${size.y})`, effect);
+};
+
+const usableBounds = (walk: Walk) =>
+  walk.bounds !== null && walk.bounds.max.x > walk.bounds.min.x && walk.bounds.max.y > walk.bounds.min.y;
+const worldFallbackText = (walk: Walk) =>
+  usableBounds(walk) ? 'ignored, derived from level bounds' : 'layer skipped (no usable level bounds to fall back on)';
+const worldSeverity = (walk: Walk): Severity => (usableBounds(walk) ? 'warning' : 'error');
+
+const checkImagePath = (walk: Walk, path: string, value: unknown, effect: string): void => {
+  if (typeof value !== 'string' || value.trim() === '') {
+    walk.add('error', path, 'non-empty image path string, e.g. "./background.webp"', value, effect);
+    return;
+  }
+  const image = value.trim();
+  if (image.includes('\\')) {
+    walk.add('warning', path, 'forward-slash URL relative to public/', value, 'path contains a backslash and will probably fail to load');
+  } else if (/^\/?public\//.test(image)) {
+    walk.add('warning', path, 'URL relative to public/, e.g. "./file.png"', value, 'files in public/ are served from the site root, so a "public/" prefix will probably 404');
+  }
+};
+
+/**
+ * Checks that need more than the value's own schema, keyed by schema path (`[]` for any index). Each runs right after
+ * the walker has checked that node (for an object: after all of its entries), so issues come out in field order.
+ */
+const RULES: Record<string, Rule> = {
+  spawn: (node, walk) => { walk.spawn = (node.value as Vec | null) ?? null; },
+  bounds: (node, walk) => {
+    const min = node.fields.min as Vec | null | undefined;
+    const max = node.fields.max as Vec | null | undefined;
+    if (min && max) {
+      walk.bounds = { min, max };
+      if (min.x >= max.x) walk.add('error', 'bounds', 'min.x < max.x', `min.x ${min.x}, max.x ${max.x}`, 'camera clamp range is empty or inverted');
+      if (min.y >= max.y) walk.add('error', 'bounds', 'min.y < max.y', `min.y ${min.y}, max.y ${max.y}`, 'camera clamp range is empty or inverted');
     }
-    let ok = true;
-    for (const axis of ['x', 'y'] as const) {
-      if (!isFiniteNumber(value[axis])) {
-        add(severity, `${path}.${axis}`, 'finite number', value[axis], effect);
-        ok = false;
+    const spawn = walk.spawn;
+    if (spawn && outsideBounds(walk, spawn)) {
+      walk.add('warning', 'spawn', 'a point inside bounds', `(${spawn.x}, ${spawn.y}) outside bounds`, 'player starts outside the camera clamp area');
+    }
+  },
+  killY: (node, walk) => {
+    const killY = node.value as number | null | undefined;
+    const spawn = walk.spawn;
+    if (typeof killY === 'number' && spawn && spawn.y < killY) {
+      walk.add('warning', 'killY', 'a height below spawn.y', `killY ${killY}, spawn.y ${spawn.y}`, 'the spawn is past the kill plane, so falling out never respawns the player');
+    }
+  },
+  'camera.followY': (node, walk) => { walk.followY = node.value === true; },
+  'camera.verticalDeadzone': (node, walk) => {
+    const deadzone = node.value as number | null | undefined;
+    if (typeof deadzone === 'number' && deadzone < 0) walk.add('warning', node.path, 'number >= 0', `number ${deadzone}`, 'clamped to 0');
+  },
+  camera: (node, walk) => {
+    if (!isPlainObject(node.raw)) return;
+    const camera = node.raw;
+    if (!walk.followY && (camera.verticalDeadzone !== undefined || camera.lookAheadY !== undefined)) {
+      walk.add('warning', 'camera', 'camera.followY: true for verticalDeadzone / lookAheadY to matter', `followY ${describeValue(camera.followY)}`, 'vertical settings have no effect');
+    }
+  },
+
+  'platforms[].size': positiveSize('platform has no collidable area'),
+  'platforms[].patrol': (node, walk) => {
+    const patrol = node.value as { x0: number; y0: number; x1: number; y1: number; speed: number } | null | undefined;
+    if (!patrol) return;
+    const { x0, y0, x1, y1, speed } = patrol;
+    if (speed < 0) walk.add('warning', `${node.path}.speed`, 'number >= 0', `number ${speed}`, 'using its absolute value');
+    if (speed === 0) walk.add('warning', `${node.path}.speed`, 'number > 0 for a patrol', 'number 0', 'platform is static');
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const lengthSq = dx * dx + dy * dy;
+    const platformPath = node.path.slice(0, -'.patrol'.length);
+    const position = walk.valueAt(`${platformPath}.position`) as Vec | null | undefined;
+    if (lengthSq === 0) {
+      walk.add('warning', node.path, '(x0, y0) and (x1, y1) apart', `both (${x0}, ${y0})`, 'path has no length, platform is static');
+    } else if (speed !== 0 && position) {
+      // The simulation starts a mover at the point of its path nearest the authored centre.
+      const t = Math.min(1, Math.max(0, ((position.x - x0) * dx + (position.y - y0) * dy) / lengthSq));
+      const nearest = { x: x0 + dx * t, y: y0 + dy * t };
+      if (Math.hypot(position.x - nearest.x, position.y - nearest.y) > 1e-3) {
+        walk.add('warning', `${platformPath}.position`, 'a point on the patrol path', `(${position.x}, ${position.y})`, `starts at the nearest point of its path, (${nearest.x}, ${nearest.y})`);
       }
     }
-    return ok ? { x: value.x as number, y: value.y as number } : null;
+  },
+
+  'goals[].size': positiveSize('goal has no area to touch'),
+  'goals[]': (node, walk) => {
+    const position = node.fields.position as Vec | null | undefined;
+    if (position && outsideBounds(walk, position)) {
+      walk.add('warning', `${node.path}.position`, 'a point inside bounds', `(${position.x}, ${position.y}) outside bounds`, 'goal may be unreachable by the camera');
+    }
+  },
+  'checkpoints[].size': positiveSize('checkpoint has no area to touch'),
+
+  'hazards[].size': positiveSize('hazard has no area to touch'),
+  'hazards[].patrol': (node, walk) => {
+    const patrol = node.value as { x0: number; x1: number; speed: number } | null | undefined;
+    if (!patrol) return;
+    const { x0, x1, speed } = patrol;
+    if (x0 > x1) walk.add('warning', node.path, 'x0 <= x1', `x0 ${x0}, x1 ${x1}`, 'endpoints swapped');
+    if (speed < 0) walk.add('warning', `${node.path}.speed`, 'number >= 0', `number ${speed}`, 'using its absolute value');
+    if (speed === 0) walk.add('warning', `${node.path}.speed`, 'number > 0 for a patrol', 'number 0', 'hazard is static');
+    const hazardPath = node.path.slice(0, -'.patrol'.length);
+    const position = walk.valueAt(`${hazardPath}.position`) as Vec | null | undefined;
+    if (speed !== 0 && position && (position.x < Math.min(x0, x1) || position.x > Math.max(x0, x1))) {
+      walk.add('warning', `${hazardPath}.position.x`, `a value in [${Math.min(x0, x1)}, ${Math.max(x0, x1)}]`, `number ${position.x}`, 'clamped into the patrol range');
+    }
+  },
+  'hazards[]': (node, walk) => {
+    const kept = walk.keptHazardIndex.filter((index) => index !== null).length;
+    walk.keptHazardIndex.push(node.fields.position && node.fields.size ? kept : null);
+  },
+
+  'payload.size': positiveSize('payload can never be picked up, so the level cannot be completed'),
+  payload: (node, walk) => {
+    const goals = walk.root.goals;
+    if (node.fields.position && node.fields.size && !(Array.isArray(goals) && goals.length > 0)) {
+      walk.add('warning', 'payload', 'at least one goal to deliver it to', 'a payload with no goals', 'the payload has nowhere to go');
+    }
+  },
+
+  'terminals[].size': positiveSize('terminal can never be reached'),
+  'terminals[].disablesHazard': (node, walk) => {
+    const target = node.value as number | null | undefined;
+    if (typeof target !== 'number') return;
+    const keptHazards = walk.keptHazardIndex.filter((index) => index !== null).length;
+    if (target >= keptHazards) {
+      walk.add('warning', node.path, `an index below ${keptHazards} (the number of valid hazards)`, `number ${target}`, 'terminal disables nothing');
+    } else if (walk.keptHazardIndex.indexOf(target) !== target) {
+      // Some hazards before it were dropped, so the index no longer means the array position the author sees.
+      walk.add('warning', node.path, 'an index that ignores no dropped hazards', `number ${target}`, `targets hazards[${walk.keptHazardIndex.indexOf(target)}] because invalid hazards before it are skipped`);
+    }
+  },
+
+  'launchers[].size': positiveSize('launcher has no area to touch'),
+
+  'backgroundLayers[].image': (node, walk) => {
+    if (node.value) checkImagePath(walk, node.path, node.raw, 'entry skipped');
+  },
+  'backgroundLayers[].mode': (node, walk) => {
+    if (!isPlainObject(node.parent)) return;
+    const layer = node.parent;
+    const layerPath = node.path.slice(0, -'.mode'.length);
+    const world = layer.mode === 'world';
+    for (const key of world ? BACKGROUND_MODE_ONLY_KEYS.parallax : BACKGROUND_MODE_ONLY_KEYS.world) {
+      if (layer[key] === undefined) continue;
+      if (world) walk.add('warning', `${layerPath}.${key}`, 'only used by mode "parallax"', `${key} set on a world layer`, 'ignored');
+      else walk.add('warning', `${layerPath}.${key}`, 'only used by mode "world" (set "mode": "world")', `${key} set on a parallax layer`, 'ignored');
+    }
+  },
+  'backgroundLayers[].size': positiveSize('', () => 'warning'),
+  'backgroundLayers[]': (node, walk) => {
+    if (!isPlainObject(node.raw) || node.raw.mode === 'world') return;
+    const scale = node.fields.scale as number | null | undefined;
+    const scrollY = node.fields.scrollFactorY as number | null | undefined;
+    if (typeof scale === 'number' && scale <= 0) walk.add('warning', `${node.path}.scale`, 'number > 0', `number ${scale}`, 'clamped to 0.01');
+    if (typeof scrollY === 'number' && scrollY !== 0 && !walk.followY) {
+      walk.add('warning', `${node.path}.scrollFactorY`, 'camera.followY: true for vertical parallax to be visible', `number ${scrollY} with followY off`, 'no visible effect');
+    }
+  },
+
+  'decor[].texture': (node, walk) => {
+    if (!isPlainObject(node.parent)) return;
+    const item = node.parent;
+    const itemPath = node.path.slice(0, -'.texture'.length);
+    // Loader: `image` wins if it is a string, otherwise `texture` is used.
+    const imageKey = typeof item.image === 'string' ? 'image' : (typeof item.texture === 'string' ? 'texture' : 'image');
+    if (item.image === undefined && item.texture === undefined) {
+      walk.add('error', `${itemPath}.image`, 'non-empty image path string (or "texture")', undefined, 'entry skipped');
+    } else {
+      checkImagePath(walk, `${itemPath}.${imageKey}`, item[imageKey], 'entry skipped');
+    }
+  },
+  'decor[]': (node, walk) => {
+    if (!isPlainObject(node.raw) || node.raw.uv === undefined) return;
+    const uv = node.raw.uv;
+    const uvValid = Array.isArray(uv) && uv.length === 4 && uv.every((n) => typeof n === 'number' && Number.isFinite(n)) && (uv[2] as number) > 0 && (uv[3] as number) > 0;
+    if (!uvValid) {
+      walk.add('warning', `${node.path}.uv`, '[x, y, w, h] — 4 finite numbers with w > 0 and h > 0', Array.isArray(uv) ? `array ${JSON.stringify(uv)}` : uv, 'ignored, whole image used');
+    }
+  },
+};
+
+/** World layers: whether position and size may be absent, and how bad a bad one is, depend on the level's bounds. */
+const HINT_OVERRIDES: Record<string, (walk: Walk) => Hint> = {
+  'backgroundLayers[].position': (walk) => ({
+    severity: worldSeverity(walk),
+    effect: worldFallbackText(walk),
+    ...(usableBounds(walk) ? {} : { missing: { severity: 'error', expected: '{ "x": number, "y": number } (or valid level bounds to centre on)', effect: worldFallbackText(walk) } }),
+  }),
+  'backgroundLayers[].size': (walk) => ({
+    severity: worldSeverity(walk),
+    effect: worldFallbackText(walk),
+    ...(usableBounds(walk) ? {} : { missing: { severity: 'error', expected: '{ "x": number, "y": number } (or valid level bounds to fit)', effect: worldFallbackText(walk) } }),
+  }),
+};
+// The world-layer size rule reports with the same severity and text as a bad size.
+RULES['backgroundLayers[].size'] = (node, walk) => positiveSize(worldFallbackText(walk), () => worldSeverity(walk))(node, walk);
+
+/** Which schema an object is checked against, when it depends on the value (a background layer's `mode`). */
+const SELECT: Record<string, (raw: Record<string, unknown>) => v.GenericSchema> = {
+  'backgroundLayers[]': backgroundLayerFor,
+};
+
+export const validateLevel = (level: unknown): LevelIssue[] => {
+  const issues: LevelIssue[] = [];
+  const values = new Map<string, unknown>();
+  const walk: Walk = {
+    add: (severity, path, expected, found, effect) => {
+      issues.push({ severity, path, expected, found: describeValue(found), effect });
+    },
+    valueAt: (path) => values.get(path),
+    root: isPlainObject(level) ? level : {},
+    spawn: null,
+    bounds: null,
+    followY: false,
+    keptHazardIndex: [],
   };
 
-  const checkOptionalNumber = (path: string, value: unknown, fallbackText: string): number | undefined => {
-    if (value === undefined) return undefined;
-    if (!isFiniteNumber(value)) {
-      add('warning', path, 'finite number', value, fallbackText);
-      return undefined;
+  const checkUnknownKeys = (path: string, obj: Record<string, unknown>, allowed: string[], meta: string[]): void => {
+    for (const key of Object.keys(obj)) {
+      if (allowed.includes(key) || meta.includes(key)) continue;
+      const suggestion = suggestKey(key, allowed);
+      walk.add('warning', joinPath(path, key), `one of: ${allowed.join(', ')}`, `unknown key "${key}"`, suggestion ? `ignored — did you mean "${suggestion}"?` : 'ignored');
     }
+  };
+
+  /**
+   * Check `raw` against `schema` and report what does not match, with `inherited` severity and effect unless the
+   * schema's own hint says otherwise. Children are checked in schema order, then the rule for `pattern` runs.
+   */
+  const check = (path: string, pattern: string, raw: unknown, schema: v.GenericSchema, inherited: { severity: Severity; effect: string }, parent: unknown): unknown => {
+    const unwrapped = unwrap(schema);
+    const { base, optional } = unwrapped;
+    const hint: Hint = { ...unwrapped.hint, ...HINT_OVERRIDES[pattern]?.(walk) };
+    const severity = hint.severity ?? inherited.severity;
+    const effect = hint.effect ?? inherited.effect;
+    const expected = hint.expected ?? defaultExpected(base as { type: string });
+    const fields: Record<string, unknown> = {};
+    let value: unknown;
+
+    if (hint.check === false) {
+      value = raw;
+    } else if (raw === undefined) {
+      if (!optional) walk.add(severity, path, expected, undefined, effect);
+      else if (hint.missing) walk.add(hint.missing.severity, path, hint.missing.expected ?? expected, undefined, hint.missing.effect);
+      value = optional ? undefined : null;
+    } else if (base.type === 'object' && base.entries) {
+      if (!isPlainObject(raw)) {
+        walk.add(severity, path, expected, raw, effect);
+        value = null;
+      } else {
+        const selected = SELECT[pattern]?.(raw) ?? schema;
+        const entries = unwrap(selected).base.entries ?? {};
+        if (hint.unknownKeys !== false) checkUnknownKeys(path, raw, Object.keys(base.entries), pattern === '' ? META_KEYS : []);
+        const childInherited = { severity, effect: hint.entriesEffect ?? effect };
+        let ok = true;
+        for (const [key, entry] of Object.entries(entries)) {
+          const child = check(joinPath(path, key), joinPath(pattern, key), raw[key], entry, childInherited, raw);
+          fields[key] = child;
+          if (child === null) ok = false;
+        }
+        value = ok ? fields : null;
+      }
+    } else if (base.type === 'array' && base.item) {
+      if (!Array.isArray(raw)) {
+        walk.add(severity, path, expected, raw, effect);
+        value = null;
+      } else {
+        if (raw.length === 0 && hint.empty) walk.add(hint.empty.severity, path, hint.empty.expected ?? expected, raw, hint.empty.effect);
+        const item = base.item;
+        value = raw.map((entry, index) => check(`${path}[${index}]`, `${pattern}[]`, entry, item, { severity, effect }, raw));
+      }
+    } else if (v.is(base, raw)) {
+      value = raw;
+    } else {
+      walk.add(severity, path, expected, raw, effect);
+      value = null;
+    }
+
+    values.set(path, value);
+    RULES[pattern]?.({ path, raw, value, fields, parent }, walk);
     return value;
   };
 
-  const checkImage = (path: string, value: unknown, effect: string): void => {
-    if (typeof value !== 'string' || value.trim() === '') {
-      add('error', path, 'non-empty image path string, e.g. "./background.webp"', value, effect);
-      return;
-    }
-    const image = value.trim();
-    if (image.includes('\\')) {
-      add('warning', path, 'forward-slash URL relative to public/', value, 'path contains a backslash and will probably fail to load');
-    } else if (/^\/?public\//.test(image)) {
-      add('warning', path, 'URL relative to public/, e.g. "./file.png"', value, 'files in public/ are served from the site root, so a "public/" prefix will probably 404');
-    }
-  };
-
-  if (!isRecord(level)) {
-    add('error', '', 'a JSON object at the top level', level, 'built-in fallback platforms loaded');
-    return issues;
-  }
-
-  checkUnknownKeys('', level, TOP_LEVEL_KEYS);
-
-  for (const key of ['name', 'description', 'author']) {
-    if (level[key] !== undefined && typeof level[key] !== 'string') {
-      add('warning', key, 'string', level[key], 'ignored');
-    }
-  }
-
-  // --- spawn ---
-  const spawn = level.spawn === undefined
-    ? null
-    : checkVec2('spawn', level.spawn, 'error', 'spawn ignored, player keeps its default position');
-  if (level.spawn === undefined) {
-    add('warning', 'spawn', '{ "x": number, "y": number }', undefined, 'player keeps its default position');
-  }
-
-  // --- bounds ---
-  let bounds: { min: { x: number; y: number }; max: { x: number; y: number } } | null = null;
-  if (level.bounds !== undefined) {
-    if (!isRecord(level.bounds)) {
-      add('error', 'bounds', '{ "min": {x, y}, "max": {x, y} }', level.bounds, 'bounds ignored, camera is unclamped');
-    } else {
-      checkUnknownKeys('bounds', level.bounds, ['min', 'max']);
-      const min = checkVec2('bounds.min', level.bounds.min, 'error', 'bounds ignored, camera is unclamped');
-      const max = checkVec2('bounds.max', level.bounds.max, 'error', 'bounds ignored, camera is unclamped');
-      if (min && max) {
-        bounds = { min, max };
-        if (min.x >= max.x) {
-          add('error', 'bounds', 'min.x < max.x', `min.x ${min.x}, max.x ${max.x}`, 'camera clamp range is empty or inverted');
-        }
-        if (min.y >= max.y) {
-          add('error', 'bounds', 'min.y < max.y', `min.y ${min.y}, max.y ${max.y}`, 'camera clamp range is empty or inverted');
-        }
-      }
-    }
-  }
-  const outsideBounds = (point: { x: number; y: number }): boolean =>
-    bounds !== null && (point.x < bounds.min.x || point.x > bounds.max.x || point.y < bounds.min.y || point.y > bounds.max.y);
-  if (spawn && outsideBounds(spawn)) {
-    add('warning', 'spawn', 'a point inside bounds', `(${spawn.x}, ${spawn.y}) outside bounds`, 'player starts outside the camera clamp area');
-  }
-
-  // --- killY (optional) ---
-  const killY = checkOptionalNumber('killY', level.killY, 'ignored, derived from bounds or the lowest platform');
-  if (killY !== undefined && spawn && spawn.y < killY) {
-    add('warning', 'killY', 'a height below spawn.y', `killY ${killY}, spawn.y ${spawn.y}`, 'the spawn is past the kill plane, so falling out never respawns the player');
-  }
-
-  // --- camera ---
-  let followY = false;
-  if (level.camera !== undefined) {
-    if (!isRecord(level.camera)) {
-      add('warning', 'camera', 'object with followY / verticalDeadzone / lookAheadY', level.camera, 'ignored, camera follows X only');
-    } else {
-      const camera = level.camera;
-      checkUnknownKeys('camera', camera, CAMERA_KEYS);
-      if (camera.followY !== undefined && typeof camera.followY !== 'boolean') {
-        add('warning', 'camera.followY', 'boolean', camera.followY, 'ignored, camera follows X only');
-      } else if (camera.followY === true) {
-        followY = true;
-      }
-      const deadzone = checkOptionalNumber('camera.verticalDeadzone', camera.verticalDeadzone, 'ignored, using default 0.75');
-      if (deadzone !== undefined && deadzone < 0) {
-        add('warning', 'camera.verticalDeadzone', 'number >= 0', `number ${deadzone}`, 'clamped to 0');
-      }
-      checkOptionalNumber('camera.lookAheadY', camera.lookAheadY, 'ignored, using default 0.8');
-      if (!followY && (camera.verticalDeadzone !== undefined || camera.lookAheadY !== undefined)) {
-        add('warning', 'camera', 'camera.followY: true for verticalDeadzone / lookAheadY to matter', `followY ${describeValue(camera.followY)}`, 'vertical settings have no effect');
-      }
-    }
-  }
-
-  // --- platforms ---
-  if (level.platforms === undefined) {
-    add('error', 'platforms', 'non-empty array of { position, size }', undefined, 'built-in fallback platforms loaded');
-  } else if (!Array.isArray(level.platforms)) {
-    add('error', 'platforms', 'non-empty array of { position, size }', level.platforms, 'built-in fallback platforms loaded');
-  } else {
-    if (level.platforms.length === 0) {
-      add('error', 'platforms', 'non-empty array of { position, size }', level.platforms, 'built-in fallback platforms loaded');
-    }
-    level.platforms.forEach((item: unknown, index: number) => {
-      const path = `platforms[${index}]`;
-      if (!isRecord(item)) {
-        add('error', path, 'object { position, size }', item, 'entry skipped');
-        return;
-      }
-      checkUnknownKeys(path, item, PLATFORM_KEYS);
-      const position = checkVec2(`${path}.position`, item.position, 'error', 'entry skipped');
-      const size = checkVec2(`${path}.size`, item.size, 'error', 'entry skipped');
-      if (size && (size.x <= 0 || size.y <= 0)) {
-        add('warning', `${path}.size`, 'width and height > 0', `(${size.x}, ${size.y})`, 'platform has no collidable area');
-      }
-      if (item.visual !== undefined && typeof item.visual !== 'boolean') {
-        add('warning', `${path}.visual`, 'boolean', item.visual, 'ignored, platform is drawn');
-      }
-      if (item.oneWay !== undefined && typeof item.oneWay !== 'boolean') {
-        add('warning', `${path}.oneWay`, 'boolean', item.oneWay, 'ignored, platform is solid on every side');
-      }
-      if (item.patrol === undefined) return;
-      const patrolPath = `${path}.patrol`;
-      if (!isRecord(item.patrol)) {
-        add('warning', patrolPath, '{ "x0", "y0", "x1", "y1", "speed": number }', item.patrol, 'ignored, platform is static');
-        return;
-      }
-      const patrol = item.patrol;
-      checkUnknownKeys(patrolPath, patrol, PLATFORM_PATROL_KEYS);
-      let patrolOk = true;
-      for (const key of PLATFORM_PATROL_KEYS) {
-        if (!isFiniteNumber(patrol[key])) {
-          add('warning', `${patrolPath}.${key}`, 'finite number', patrol[key], 'patrol ignored, platform is static');
-          patrolOk = false;
-        }
-      }
-      if (!patrolOk) return;
-      const [x0, y0, x1, y1, speed] = PLATFORM_PATROL_KEYS.map((key) => patrol[key] as number);
-      if (speed < 0) add('warning', `${patrolPath}.speed`, 'number >= 0', `number ${speed}`, 'using its absolute value');
-      if (speed === 0) add('warning', `${patrolPath}.speed`, 'number > 0 for a patrol', 'number 0', 'platform is static');
-      const dx = x1 - x0;
-      const dy = y1 - y0;
-      const lengthSq = dx * dx + dy * dy;
-      if (lengthSq === 0) {
-        add('warning', patrolPath, '(x0, y0) and (x1, y1) apart', `both (${x0}, ${y0})`, 'path has no length, platform is static');
-      } else if (speed !== 0 && position) {
-        // The simulation starts a mover at the point of its path nearest the authored centre.
-        const t = Math.min(1, Math.max(0, ((position.x - x0) * dx + (position.y - y0) * dy) / lengthSq));
-        const nearest = { x: x0 + dx * t, y: y0 + dy * t };
-        if (Math.hypot(position.x - nearest.x, position.y - nearest.y) > 1e-3) {
-          add('warning', `${path}.position`, 'a point on the patrol path', `(${position.x}, ${position.y})`, `starts at the nearest point of its path, (${nearest.x}, ${nearest.y})`);
-        }
-      }
-    });
-  }
-
-  // --- goals ---
-  if (level.goals === undefined) {
-    add('warning', 'goals', 'array of { position, size }', undefined, 'level has no goal and cannot be completed');
-  } else if (!Array.isArray(level.goals)) {
-    add('error', 'goals', 'array of { position, size }', level.goals, 'goals ignored');
-  } else {
-    if (level.goals.length === 0) {
-      add('warning', 'goals', 'at least one { position, size }', level.goals, 'level has no goal and cannot be completed');
-    }
-    level.goals.forEach((item: unknown, index: number) => {
-      const path = `goals[${index}]`;
-      if (!isRecord(item)) {
-        add('error', path, 'object { position, size }', item, 'entry skipped');
-        return;
-      }
-      checkUnknownKeys(path, item, GOAL_KEYS);
-      const position = checkVec2(`${path}.position`, item.position, 'error', 'entry skipped');
-      const size = checkVec2(`${path}.size`, item.size, 'error', 'entry skipped');
-      if (size && (size.x <= 0 || size.y <= 0)) {
-        add('warning', `${path}.size`, 'width and height > 0', `(${size.x}, ${size.y})`, 'goal has no area to touch');
-      }
-      if (position && outsideBounds(position)) {
-        add('warning', `${path}.position`, 'a point inside bounds', `(${position.x}, ${position.y}) outside bounds`, 'goal may be unreachable by the camera');
-      }
-    });
-  }
-
-  // --- checkpoints (optional) ---
-  if (level.checkpoints !== undefined) {
-    if (!Array.isArray(level.checkpoints)) {
-      add('error', 'checkpoints', 'array of { position, size }', level.checkpoints, 'checkpoints ignored');
-    } else {
-      level.checkpoints.forEach((item: unknown, index: number) => {
-        const path = `checkpoints[${index}]`;
-        if (!isRecord(item)) {
-          add('error', path, 'object { position, size }', item, 'entry skipped');
-          return;
-        }
-        checkUnknownKeys(path, item, CHECKPOINT_KEYS);
-        checkVec2(`${path}.position`, item.position, 'error', 'entry skipped');
-        const size = checkVec2(`${path}.size`, item.size, 'error', 'entry skipped');
-        if (size && (size.x <= 0 || size.y <= 0)) {
-          add('warning', `${path}.size`, 'width and height > 0', `(${size.x}, ${size.y})`, 'checkpoint has no area to touch');
-        }
-      });
-    }
-  }
-
-  // --- hazards (optional) ---
-  // Index of each hazard the loader keeps, by array position (null: dropped). Terminals target kept hazards only.
-  const keptHazardIndex: (number | null)[] = [];
-  if (level.hazards !== undefined) {
-    if (!Array.isArray(level.hazards)) {
-      add('error', 'hazards', 'array of { position, size, patrol? }', level.hazards, 'hazards ignored');
-    } else {
-      let kept = 0;
-      level.hazards.forEach((item: unknown, index: number) => {
-        const path = `hazards[${index}]`;
-        if (!isRecord(item)) {
-          add('error', path, 'object { position, size, patrol? }', item, 'entry skipped');
-          keptHazardIndex.push(null);
-          return;
-        }
-        checkUnknownKeys(path, item, HAZARD_KEYS);
-        const position = checkVec2(`${path}.position`, item.position, 'error', 'entry skipped');
-        const size = checkVec2(`${path}.size`, item.size, 'error', 'entry skipped');
-        keptHazardIndex.push(position && size ? kept++ : null);
-        if (size && (size.x <= 0 || size.y <= 0)) {
-          add('warning', `${path}.size`, 'width and height > 0', `(${size.x}, ${size.y})`, 'hazard has no area to touch');
-        }
-        if (item.patrol === undefined) return;
-        const patrolPath = `${path}.patrol`;
-        if (!isRecord(item.patrol)) {
-          add('warning', patrolPath, '{ "x0": number, "x1": number, "speed": number }', item.patrol, 'ignored, hazard is static');
-          return;
-        }
-        const patrol = item.patrol;
-        checkUnknownKeys(patrolPath, patrol, PATROL_KEYS);
-        let patrolOk = true;
-        for (const key of PATROL_KEYS) {
-          if (!isFiniteNumber(patrol[key])) {
-            add('warning', `${patrolPath}.${key}`, 'finite number', patrol[key], 'patrol ignored, hazard is static');
-            patrolOk = false;
-          }
-        }
-        if (!patrolOk) return;
-        const x0 = patrol.x0 as number;
-        const x1 = patrol.x1 as number;
-        const speed = patrol.speed as number;
-        if (x0 > x1) add('warning', patrolPath, 'x0 <= x1', `x0 ${x0}, x1 ${x1}`, 'endpoints swapped');
-        if (speed < 0) add('warning', `${patrolPath}.speed`, 'number >= 0', `number ${speed}`, 'using its absolute value');
-        if (speed === 0) add('warning', `${patrolPath}.speed`, 'number > 0 for a patrol', 'number 0', 'hazard is static');
-        if (speed !== 0 && position && (position.x < Math.min(x0, x1) || position.x > Math.max(x0, x1))) {
-          add('warning', `${path}.position.x`, `a value in [${Math.min(x0, x1)}, ${Math.max(x0, x1)}]`, `number ${position.x}`, 'clamped into the patrol range');
-        }
-      });
-    }
-  }
-
-  // --- payload (optional) ---
-  if (level.payload !== undefined) {
-    if (!isRecord(level.payload)) {
-      add('error', 'payload', 'object { position, size }', level.payload, 'payload ignored, goals complete on touch');
-    } else {
-      checkUnknownKeys('payload', level.payload, PAYLOAD_KEYS);
-      const position = checkVec2('payload.position', level.payload.position, 'error', 'payload ignored, goals complete on touch');
-      const size = checkVec2('payload.size', level.payload.size, 'error', 'payload ignored, goals complete on touch');
-      if (size && (size.x <= 0 || size.y <= 0)) {
-        add('warning', 'payload.size', 'width and height > 0', `(${size.x}, ${size.y})`, 'payload can never be picked up, so the level cannot be completed');
-      }
-      if (position && size && !(Array.isArray(level.goals) && level.goals.length > 0)) {
-        add('warning', 'payload', 'at least one goal to deliver it to', 'a payload with no goals', 'the payload has nowhere to go');
-      }
-    }
-  }
-
-  // --- terminals (optional) ---
-  if (level.terminals !== undefined) {
-    if (!Array.isArray(level.terminals)) {
-      add('error', 'terminals', 'array of { position, size, disablesHazard }', level.terminals, 'terminals ignored');
-    } else {
-      const keptHazards = keptHazardIndex.filter((i) => i !== null).length;
-      level.terminals.forEach((item: unknown, index: number) => {
-        const path = `terminals[${index}]`;
-        if (!isRecord(item)) {
-          add('error', path, 'object { position, size, disablesHazard }', item, 'entry skipped');
-          return;
-        }
-        checkUnknownKeys(path, item, TERMINAL_KEYS);
-        checkVec2(`${path}.position`, item.position, 'error', 'entry skipped');
-        const size = checkVec2(`${path}.size`, item.size, 'error', 'entry skipped');
-        if (size && (size.x <= 0 || size.y <= 0)) {
-          add('warning', `${path}.size`, 'width and height > 0', `(${size.x}, ${size.y})`, 'terminal can never be reached');
-        }
-        const target = item.disablesHazard;
-        if (!(typeof target === 'number' && Number.isInteger(target) && target >= 0)) {
-          add('error', `${path}.disablesHazard`, 'integer index into hazards (>= 0)', target, 'entry skipped');
-        } else if (target >= keptHazards) {
-          add('warning', `${path}.disablesHazard`, `an index below ${keptHazards} (the number of valid hazards)`, `number ${target}`, 'terminal disables nothing');
-        } else if (keptHazardIndex.indexOf(target) !== target) {
-          // Some hazards before it were dropped, so the index no longer means the array position the author sees.
-          const arrayIndex = keptHazardIndex.indexOf(target);
-          add('warning', `${path}.disablesHazard`, 'an index that ignores no dropped hazards', `number ${target}`, `targets hazards[${arrayIndex}] because invalid hazards before it are skipped`);
-        }
-      });
-    }
-  }
-
-  // --- launchers (optional) ---
-  if (level.launchers !== undefined) {
-    if (!Array.isArray(level.launchers)) {
-      add('error', 'launchers', 'array of { position, size, velocity }', level.launchers, 'launchers ignored');
-    } else {
-      level.launchers.forEach((item: unknown, index: number) => {
-        const path = `launchers[${index}]`;
-        if (!isRecord(item)) {
-          add('error', path, 'object { position, size, velocity }', item, 'entry skipped');
-          return;
-        }
-        checkUnknownKeys(path, item, LAUNCHER_KEYS);
-        checkVec2(`${path}.position`, item.position, 'error', 'entry skipped');
-        const size = checkVec2(`${path}.size`, item.size, 'error', 'entry skipped');
-        if (size && (size.x <= 0 || size.y <= 0)) {
-          add('warning', `${path}.size`, 'width and height > 0', `(${size.x}, ${size.y})`, 'launcher has no area to touch');
-        }
-        checkVec2(`${path}.velocity`, item.velocity, 'error', 'entry skipped');
-      });
-    }
-  }
-
-  // --- backgroundLayers (optional) ---
-  if (level.backgroundLayers !== undefined) {
-    if (!Array.isArray(level.backgroundLayers)) {
-      add('error', 'backgroundLayers', 'array of { image, ... }', level.backgroundLayers, 'ignored, default background used');
-    } else {
-      if (level.backgroundLayers.length === 0) {
-        add('warning', 'backgroundLayers', 'at least one layer, or omit the field', level.backgroundLayers, 'default background used');
-      }
-      level.backgroundLayers.forEach((layer: unknown, index: number) => {
-        const path = `backgroundLayers[${index}]`;
-        if (!isRecord(layer)) {
-          add('error', path, 'object { image, ... }', layer, 'entry skipped');
-          return;
-        }
-        checkUnknownKeys(path, layer, BACKGROUND_LAYER_KEYS);
-        checkImage(`${path}.image`, layer.image, 'entry skipped');
-        if (layer.mode !== undefined && layer.mode !== 'parallax' && layer.mode !== 'world') {
-          add('warning', `${path}.mode`, 'one of: parallax, world', layer.mode, 'using "parallax"');
-        }
-        if (layer.mode === 'world') {
-          for (const key of PARALLAX_ONLY_KEYS) {
-            if (layer[key] !== undefined) {
-              add('warning', `${path}.${key}`, 'only used by mode "parallax"', `${key} set on a world layer`, 'ignored');
-            }
-          }
-          // The loader skips the layer when it cannot be placed: no explicit rectangle and no usable bounds.
-          const usableBounds = bounds !== null && bounds.max.x > bounds.min.x && bounds.max.y > bounds.min.y;
-          const fallbackText = usableBounds ? 'ignored, derived from level bounds' : 'layer skipped (no usable level bounds to fall back on)';
-          const severity: LevelIssueSeverity = usableBounds ? 'warning' : 'error';
-          if (layer.position !== undefined) {
-            checkVec2(`${path}.position`, layer.position, severity, fallbackText);
-          } else if (!usableBounds) {
-            add('error', `${path}.position`, '{ "x": number, "y": number } (or valid level bounds to centre on)', undefined, fallbackText);
-          }
-          if (layer.size !== undefined) {
-            const size = checkVec2(`${path}.size`, layer.size, severity, fallbackText);
-            if (size && (size.x <= 0 || size.y <= 0)) {
-              add(severity, `${path}.size`, 'width and height > 0', `(${size.x}, ${size.y})`, fallbackText);
-            }
-          } else if (!usableBounds) {
-            add('error', `${path}.size`, '{ "x": number, "y": number } (or valid level bounds to fit)', undefined, fallbackText);
-          }
-          checkOptionalNumber(`${path}.parallaxX`, layer.parallaxX, 'ignored, using default 1 (locked to world)');
-          checkOptionalNumber(`${path}.parallaxY`, layer.parallaxY, 'ignored, using default 1 (locked to world)');
-          return;
-        }
-        for (const key of WORLD_ONLY_KEYS) {
-          if (layer[key] !== undefined) {
-            add('warning', `${path}.${key}`, 'only used by mode "world" (set "mode": "world")', `${key} set on a parallax layer`, 'ignored');
-          }
-        }
-        checkOptionalNumber(`${path}.scrollFactorX`, layer.scrollFactorX, 'ignored, using default 0.4');
-        const scrollY = checkOptionalNumber(`${path}.scrollFactorY`, layer.scrollFactorY, 'ignored, using default 0');
-        const scale = checkOptionalNumber(`${path}.scale`, layer.scale, 'ignored, using default 1');
-        checkOptionalNumber(`${path}.offsetY`, layer.offsetY, 'ignored, using default 0');
-        if (scale !== undefined && scale <= 0) {
-          add('warning', `${path}.scale`, 'number > 0', `number ${scale}`, 'clamped to 0.01');
-        }
-        if (scrollY !== undefined && scrollY !== 0 && !followY) {
-          add('warning', `${path}.scrollFactorY`, 'camera.followY: true for vertical parallax to be visible', `number ${scrollY} with followY off`, 'no visible effect');
-        }
-      });
-    }
-  }
-
-  // --- decor (optional) ---
-  if (level.decor !== undefined) {
-    if (!Array.isArray(level.decor)) {
-      add('error', 'decor', 'array of { image, position, ... }', level.decor, 'ignored, no decor drawn');
-    } else {
-      level.decor.forEach((item: unknown, index: number) => {
-        const path = `decor[${index}]`;
-        if (!isRecord(item)) {
-          add('error', path, 'object { image, position, ... }', item, 'entry skipped');
-          return;
-        }
-        checkUnknownKeys(path, item, DECOR_KEYS);
-        // Loader: `image` wins if it is a string, otherwise `texture` is used.
-        const imageKey = typeof item.image === 'string' ? 'image' : (typeof item.texture === 'string' ? 'texture' : 'image');
-        if (item.image === undefined && item.texture === undefined) {
-          add('error', `${path}.image`, 'non-empty image path string (or "texture")', undefined, 'entry skipped');
-        } else {
-          checkImage(`${path}.${imageKey}`, item[imageKey], 'entry skipped');
-        }
-        checkVec2(`${path}.position`, item.position, 'error', 'entry skipped');
-        if (item.size !== undefined) {
-          checkVec2(`${path}.size`, item.size, 'warning', 'ignored, size derived from the image');
-        }
-        if (item.layer !== undefined && !(typeof item.layer === 'string' && DECOR_LAYERS.includes(item.layer))) {
-          add('warning', `${path}.layer`, `one of: ${DECOR_LAYERS.join(', ')}`, item.layer, 'using "mid"');
-        }
-        for (const key of ['parallaxFactor', 'parallax', 'parallaxX', 'parallaxY', 'scrollFactorX', 'scrollFactorY']) {
-          checkOptionalNumber(`${path}.${key}`, item[key], 'ignored, falling back to the next parallax setting or 1');
-        }
-        checkOptionalNumber(`${path}.offsetY`, item.offsetY, 'ignored, using default 0');
-        if (item.uv !== undefined) {
-          const uv = item.uv;
-          const uvValid = Array.isArray(uv) && uv.length === 4 && uv.every(isFiniteNumber) && (uv[2] as number) > 0 && (uv[3] as number) > 0;
-          if (!uvValid) {
-            add('warning', `${path}.uv`, '[x, y, w, h] — 4 finite numbers with w > 0 and h > 0', Array.isArray(uv) ? `array ${JSON.stringify(uv)}` : uv, 'ignored, whole image used');
-          }
-        }
-      });
-    }
-  }
-
+  check('', '', level, LevelSchema, { severity: 'error', effect: 'entry skipped' }, undefined);
   return issues;
 };
 

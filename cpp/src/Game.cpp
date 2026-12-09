@@ -1,123 +1,91 @@
 #include "Game.hpp"
 #include <algorithm>
-#include <cmath>
 
 using emscripten::val;
 
 namespace {
 
-bool hasField(const val& object, const char* key) {
-    return !object.isNull() && !object.isUndefined() && object.hasOwnProperty(key);
+// The level arrives normalized (`normalizeLevelData` in src/lib/levelData.ts, reading the schema in levelSchema.ts):
+// every entry is complete, every number finite, and an optional field is absent rather than invalid. So nothing here
+// checks types again or skips entries; it only copies, and indices (terminal -> hazard) match the TypeScript side.
+
+bool has(const val& object, const char* key) {
+    return object.hasOwnProperty(key);
 }
 
-bool readVec2(const val& object, Vec2& out) {
-    if (!hasField(object, "x") || !hasField(object, "y")) return false;
-    out = { object["x"].as<float>(), object["y"].as<float>() };
-    return true;
+Vec2 vec2(const val& object) {
+    return { object["x"].as<float>(), object["y"].as<float>() };
 }
 
-// `[{ position: {x, y}, size: {x, y} }, ...]`; entries missing either vector are skipped.
-void readBoxes(const val& list, std::vector<Platform>& out) {
-    if (list.isNull() || list.isUndefined()) return;
+// `level[key]`, an array, read entry by entry; absent: empty.
+template <typename T, typename Read>
+std::vector<T> readList(const val& level, const char* key, Read read) {
+    std::vector<T> out;
+    if (!has(level, key)) return out;
+    const val list = level[key];
     const unsigned length = list["length"].as<unsigned>();
-    for (unsigned i = 0; i < length; ++i) {
-        const val entry = list[i];
-        Platform box{};
-        if (hasField(entry, "position") && hasField(entry, "size") &&
-            readVec2(entry["position"], box.position) && readVec2(entry["size"], box.size)) {
-            out.push_back(box);
-        }
+    out.reserve(length);
+    for (unsigned i = 0; i < length; ++i) out.push_back(read(list[i]));
+    return out;
+}
+
+// `{ position, size }`: a goal or checkpoint box.
+Platform readBox(const val& entry) {
+    Platform box{};
+    box.position = vec2(entry["position"]);
+    box.size = vec2(entry["size"]);
+    return box;
+}
+
+// `{ position, size, oneWay?: true, patrol?: { x0, y0, x1, y1, speed } }`.
+Platform readPlatform(const val& entry) {
+    Platform platform = readBox(entry);
+    platform.oneWay = has(entry, "oneWay") && entry["oneWay"].isTrue();
+    if (has(entry, "patrol")) {
+        const val patrol = entry["patrol"];
+        platform.patrol = PlatformPatrol{
+            { patrol["x0"].as<float>(), patrol["y0"].as<float>() },
+            { patrol["x1"].as<float>(), patrol["y1"].as<float>() },
+            patrol["speed"].as<float>(),
+        };
     }
+    return platform;
 }
 
-bool readBox(const val& entry, Vec2& position, Vec2& size) {
-    return hasField(entry, "position") && hasField(entry, "size") &&
-        readVec2(entry["position"], position) && readVec2(entry["size"], size);
+// `{ position, size, velocity }`.
+Launcher readLauncher(const val& entry) {
+    const Platform box = readBox(entry);
+    return { box.position, box.size, vec2(entry["velocity"]) };
 }
 
-bool readFiniteNumber(const val& object, const char* key, float& out) {
-    if (!hasField(object, key) || !object[key].isNumber()) return false;
-    out = object[key].as<float>();
-    return std::isfinite(out);
-}
-
-// `[{ position, size, oneWay?, patrol?: { x0, y0, x1, y1, speed } }, ...]`. Entries missing either vector are skipped
-// (like readBoxes, so indices match the TypeScript side). Without all five finite patrol numbers the platform is static.
-void readPlatforms(const val& list, std::vector<Platform>& out) {
-    if (list.isNull() || list.isUndefined()) return;
-    const unsigned length = list["length"].as<unsigned>();
-    for (unsigned i = 0; i < length; ++i) {
-        const val entry = list[i];
-        Platform platform{};
-        if (!readBox(entry, platform.position, platform.size)) continue;
-        platform.oneWay = hasField(entry, "oneWay") && entry["oneWay"].isTrue();
-        if (hasField(entry, "patrol")) {
-            const val patrol = entry["patrol"];
-            PlatformPatrol parsed{};
-            if (readFiniteNumber(patrol, "x0", parsed.from.x) && readFiniteNumber(patrol, "y0", parsed.from.y) &&
-                readFiniteNumber(patrol, "x1", parsed.to.x) && readFiniteNumber(patrol, "y1", parsed.to.y) &&
-                readFiniteNumber(patrol, "speed", parsed.speed)) {
-                platform.patrol = parsed;
-            }
-        }
-        out.push_back(platform);
+// `{ position, size, patrol?: { x0, x1, speed } }`; without a patrol the hazard is static.
+Hazard readHazard(const val& entry) {
+    const Platform box = readBox(entry);
+    Hazard hazard{};
+    hazard.position = box.position;
+    hazard.size = box.size;
+    hazard.x0 = hazard.x1 = hazard.position.x;
+    if (has(entry, "patrol")) {
+        const val patrol = entry["patrol"];
+        hazard.x0 = patrol["x0"].as<float>();
+        hazard.x1 = patrol["x1"].as<float>();
+        hazard.speed = patrol["speed"].as<float>();
     }
+    return hazard;
 }
 
-// `[{ position, size, velocity: {x, y} }, ...]`; entries missing any of the three are skipped.
-void readLaunchers(const val& list, std::vector<Launcher>& out) {
-    if (list.isNull() || list.isUndefined()) return;
-    const unsigned length = list["length"].as<unsigned>();
-    for (unsigned i = 0; i < length; ++i) {
-        const val entry = list[i];
-        Launcher launcher{};
-        if (!readBox(entry, launcher.position, launcher.size)) continue;
-        if (!hasField(entry, "velocity") || !readVec2(entry["velocity"], launcher.velocity)) continue;
-        out.push_back(launcher);
-    }
-}
-
-// `[{ position, size, patrol?: { x0, x1, speed } }, ...]`. Without a complete patrol the hazard is static. Entries
-// missing position or size are skipped, so terminal `disablesHazard` indices count only the kept ones (the
-// TypeScript normalizer has already dropped bad entries the same way).
-void readHazards(const val& list, std::vector<Hazard>& out) {
-    if (list.isNull() || list.isUndefined()) return;
-    const unsigned length = list["length"].as<unsigned>();
-    for (unsigned i = 0; i < length; ++i) {
-        const val entry = list[i];
-        Hazard hazard{};
-        if (!readBox(entry, hazard.position, hazard.size)) continue;
-        hazard.x0 = hazard.x1 = hazard.position.x;
-        if (hasField(entry, "patrol")) {
-            const val patrol = entry["patrol"];
-            if (hasField(patrol, "x0") && hasField(patrol, "x1") && hasField(patrol, "speed")) {
-                hazard.x0 = patrol["x0"].as<float>();
-                hazard.x1 = patrol["x1"].as<float>();
-                hazard.speed = patrol["speed"].as<float>();
-            }
-        }
-        out.push_back(hazard);
-    }
-}
-
-void readTerminals(const val& list, std::vector<Terminal>& out) {
-    if (list.isNull() || list.isUndefined()) return;
-    const unsigned length = list["length"].as<unsigned>();
-    for (unsigned i = 0; i < length; ++i) {
-        const val entry = list[i];
-        Terminal terminal{};
-        if (!readBox(entry, terminal.position, terminal.size)) continue;
-        terminal.targetHazard = hasField(entry, "disablesHazard") ? entry["disablesHazard"].as<int>() : -1;
-        out.push_back(terminal);
-    }
+// `{ position, size, disablesHazard }` (a non-negative integer).
+Terminal readTerminal(const val& entry) {
+    const Platform box = readBox(entry);
+    Terminal terminal{};
+    terminal.position = box.position;
+    terminal.size = box.size;
+    terminal.targetHazard = entry["disablesHazard"].as<int>();
+    return terminal;
 }
 
 std::string readString(const val& object, const char* key, const char* fallback) {
-    if (hasField(object, key)) {
-        const val value = object[key];
-        if (!value.isNull() && !value.isUndefined()) return value.as<std::string>();
-    }
-    return fallback;
+    return has(object, key) ? object[key].as<std::string>() : fallback;
 }
 
 // Shown until the first level JSON loads.
@@ -171,38 +139,32 @@ void Game::loadLevel(const LevelValue& level) {
     if (level.isNull() || level.isUndefined()) return;
 
     LevelSpec spec;
-    Vec2 spawn{};
-    if (hasField(level, "spawn") && readVec2(level["spawn"], spawn)) spec.spawn = spawn;
-    if (hasField(level, "platforms")) readPlatforms(level["platforms"], spec.platforms);
-    if (hasField(level, "goals")) readBoxes(level["goals"], spec.goals);
-    if (hasField(level, "checkpoints")) readBoxes(level["checkpoints"], spec.checkpoints);
-    if (hasField(level, "hazards")) readHazards(level["hazards"], spec.hazards);
-    if (hasField(level, "terminals")) readTerminals(level["terminals"], spec.terminals);
-    if (hasField(level, "launchers")) readLaunchers(level["launchers"], spec.launchers);
-    if (hasField(level, "payload")) {
+    if (has(level, "spawn")) spec.spawn = vec2(level["spawn"]);
+    spec.platforms = readList<Platform>(level, "platforms", readPlatform);
+    spec.goals = readList<Platform>(level, "goals", readBox);
+    spec.checkpoints = readList<Platform>(level, "checkpoints", readBox);
+    spec.hazards = readList<Hazard>(level, "hazards", readHazard);
+    spec.terminals = readList<Terminal>(level, "terminals", readTerminal);
+    spec.launchers = readList<Launcher>(level, "launchers", readLauncher);
+    if (has(level, "payload")) {
+        const Platform box = readBox(level["payload"]);
         Payload payload{};
-        if (readBox(level["payload"], payload.position, payload.size)) spec.payload = payload;
+        payload.position = box.position;
+        payload.size = box.size;
+        spec.payload = payload;
     }
-
-    if (hasField(level, "bounds")) {
+    if (has(level, "bounds")) {
         const val bounds = level["bounds"];
-        LevelBounds parsed{};
-        if (hasField(bounds, "min") && hasField(bounds, "max") &&
-            readVec2(bounds["min"], parsed.min) && readVec2(bounds["max"], parsed.max)) {
-            spec.bounds = parsed;
-        }
+        spec.bounds = LevelBounds{ vec2(bounds["min"]), vec2(bounds["max"]) };
     }
-
-    // Optional kill plane; without a finite number the simulation derives one from the bounds or the platforms.
-    float killY = 0.0f;
-    if (readFiniteNumber(level, "killY", killY)) spec.killY = killY;
-
-    // Optional camera tuning (backward compatible: default is X-only follow)
-    if (hasField(level, "camera")) {
+    // Absent: the simulation derives the kill plane from the bounds or the platforms.
+    if (has(level, "killY")) spec.killY = level["killY"].as<float>();
+    // Absent: the camera follows X only.
+    if (has(level, "camera")) {
         const val camera = level["camera"];
-        if (hasField(camera, "followY")) spec.camera.followY = camera["followY"].as<bool>();
-        if (hasField(camera, "verticalDeadzone")) spec.camera.verticalDeadzone = camera["verticalDeadzone"].as<float>();
-        if (hasField(camera, "lookAheadY")) spec.camera.lookAheadY = camera["lookAheadY"].as<float>();
+        if (has(camera, "followY")) spec.camera.followY = camera["followY"].as<bool>();
+        if (has(camera, "verticalDeadzone")) spec.camera.verticalDeadzone = camera["verticalDeadzone"].as<float>();
+        if (has(camera, "lookAheadY")) spec.camera.lookAheadY = camera["lookAheadY"].as<float>();
     }
 
     levelName = readString(level, "name", "untitled-level");

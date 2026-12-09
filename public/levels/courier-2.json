@@ -1,4 +1,5 @@
 {
+  "$schema": "./level.schema.json",
   "name": "Courier Run - Service Route",
   "description": "Climb out of the crawlspace through the hatch (hop on the crate, then jump up through it), ride the tram over the live rail, and take the launch pad up to the drop-off deck.",
   "author": "Core Team",

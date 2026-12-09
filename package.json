@@ -15,12 +15,14 @@
     "test:e2e": "playwright test",
     "test:sim": "sh ./scripts/test-sim.sh",
     "check:assets": "node scripts/check-asset-budget.mjs",
+    "gen:level-schema": "vite-node scripts/gen-level-schema.ts",
     "test:all": "npm run check:assets && npm run test:sim && npm run test && npm run test:e2e",
     "preview": "vite preview"
   },
   "dependencies": {
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "valibot": "^1.6.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.30.1",
@@ -28,6 +30,7 @@
     "@types/node": "^22.20.7",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
+    "@valibot/to-json-schema": "^1.8.1",
     "@vitejs/plugin-react": "^4.6.0",
     "eslint": "^9.30.1",
     "eslint-plugin-react-hooks": "^5.2.0",

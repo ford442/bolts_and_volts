@@ -2,6 +2,7 @@ import type { Vec2, Platform } from '../wasm/loader';
 import { AbilityState, AnimState, type FlagBox, type ParticleView, type PlayerAnimation } from '../game/snapshot';
 import { VIEW_WORLD_WIDTH, gridLineIndices, type AuthoringOverlay } from '../lib/authoring';
 import type { CanvasSize } from '../lib/canvasSize';
+import type { DecorLayerName } from '../lib/levelData';
 import { INSTANCE_BYTES, SpriteBatch, newSpriteInstance, type SpriteInstance } from './spriteBatch';
 import {
   CULL_DEBUG_INSET,
@@ -77,7 +78,7 @@ export type WorldBackgroundLayer = {
 
 export type BackgroundLayer = ParallaxBackgroundLayer | WorldBackgroundLayer;
 
-export type DecorLayerName = 'distant' | 'mid' | 'foreground';
+export type { DecorLayerName };
 
 export type DecorItem = {
   position: Vec2;

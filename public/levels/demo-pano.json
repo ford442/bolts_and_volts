@@ -1,4 +1,5 @@
 {
+  "$schema": "./level.schema.json",
   "name": "Painted Panorama Demo",
   "description": "A world-space painted background: every ledge, ramp step and landmark in the painting sits exactly under a collision platform.",
   "author": "Core Team",
