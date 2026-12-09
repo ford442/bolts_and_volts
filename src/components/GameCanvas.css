@@ -1,0 +1,232 @@
+/* The game shell (GameCanvas and its overlays). Colours: cyan for game UI, yellow for authoring, orange for debug. */
+
+.game-root {
+  width: 100%;
+  height: 100%;
+  position: relative;
+}
+
+.game-canvas {
+  width: 100%;
+  height: 100%;
+  background-color: #000;
+  /* The backing store follows this box (see observeCanvasSize), so it must not also size the box. In flow, the canvas's
+     intrinsic size (= backing store) raises the flex item's minimum height, the box grows, the backing store follows,
+     and so on. Out of flow it contributes nothing to its parent's size. */
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 8px;
+  box-shadow: 0 0 20px rgba(0, 170, 255, 0.5);
+  border: 2px solid var(--primary-color);
+  /* Focusable by script and by click (tabIndex -1), with no ring: it is the game surface, not a control. */
+  outline: none;
+}
+
+/* --- panels over the canvas --------------------------------------------------------------------------------------- */
+
+.game-panel {
+  position: absolute;
+  z-index: 30;
+  font-family: monospace;
+  border-radius: 4px;
+}
+
+.game-controls {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.game-control {
+  background: rgba(0, 0, 0, 0.75);
+  color: #0ff;
+  border: 1px solid #0ff;
+  border-radius: 4px;
+  font-family: monospace;
+}
+select.game-control {
+  padding: 3px 6px;
+  font-size: 12px;
+}
+button.game-control {
+  padding: 2px 6px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.game-status {
+  font-size: 11px;
+  font-family: monospace;
+  color: #0ff;
+  opacity: 0.7;
+}
+.game-status--warning {
+  color: #fb0;
+  opacity: 1;
+}
+
+.game-help {
+  font-size: 11px;
+  opacity: 0.7;
+  font-family: monospace;
+  color: #0ff;
+}
+
+.game-level-info {
+  left: 10px;
+  top: 10px;
+  color: #0ff;
+  background: rgba(0, 0, 0, 0.6);
+  padding: 6px;
+  font-size: 12px;
+  max-width: 45%;
+}
+.game-level-info__name {
+  font-weight: 700;
+}
+.game-level-info__description {
+  opacity: 0.85;
+  margin-top: 2px;
+}
+.game-level-info__author {
+  opacity: 0.75;
+  margin-top: 2px;
+}
+
+.game-level-id {
+  left: 10px;
+  bottom: 10px;
+  color: #0ff;
+  background: rgba(0, 0, 0, 0.6);
+  padding: 6px;
+  font-size: 11px;
+}
+
+/* Text written by the game loop every frame (cull counters, authoring coordinates). */
+.game-readout {
+  bottom: 44px;
+  background: rgba(0, 0, 0, 0.75);
+  padding: 6px 8px;
+  font-size: 12px;
+  white-space: pre;
+  pointer-events: none;
+}
+.game-readout--cull {
+  right: 10px;
+  color: #f80;
+}
+.game-readout--authoring {
+  left: 10px;
+  color: #ff0;
+}
+.game-readout__note {
+  color: #f0f;
+  margin-top: 4px;
+}
+
+.game-issues {
+  left: 50%;
+  top: 10px;
+  transform: translateX(-50%);
+  z-index: 31;
+  max-width: 40%;
+  color: #fff;
+  background: rgba(150, 100, 0, 0.9);
+  padding: 6px 10px;
+  font-size: 11px;
+  pointer-events: none;
+}
+.game-issues--error {
+  background: rgba(160, 20, 20, 0.9);
+}
+.game-issues__title {
+  font-weight: 700;
+}
+.game-issues__first {
+  opacity: 0.9;
+  margin-top: 2px;
+  word-break: break-word;
+}
+
+/* --- full-screen overlays ----------------------------------------------------------------------------------------- */
+
+.game-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 20;
+}
+.game-overlay__stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.game-overlay--boot {
+  z-index: 40;
+  background-color: rgba(0, 0, 0, 0.85);
+  color: #0ff;
+  font-family: monospace;
+  text-align: center;
+}
+.game-overlay--boot .game-overlay__stack {
+  gap: 10px;
+  max-width: 60%;
+}
+.game-boot__title {
+  font-size: 1.2rem;
+}
+.game-boot__title--error {
+  color: #f66;
+}
+.game-boot__message {
+  font-size: 12px;
+  opacity: 0.85;
+  word-break: break-word;
+}
+
+.game-overlay--pause {
+  background-color: rgba(0, 0, 0, 0.55);
+  color: #fff;
+}
+.game-overlay--pause .game-overlay__stack {
+  gap: 10px;
+  font-size: 1.6rem;
+}
+
+.game-overlay--complete {
+  background-color: rgba(0, 0, 0, 0.8);
+  color: #fff;
+  font-size: 2rem;
+}
+.game-overlay--complete .game-overlay__stack {
+  gap: 12px;
+}
+.game-complete__route-end {
+  font-size: 1rem;
+  opacity: 0.85;
+}
+.game-complete__buttons {
+  display: flex;
+  gap: 10px;
+}
+
+.game-overlay-button {
+  padding: 8px 14px;
+  border-radius: 6px;
+  border: 1px solid #0ff;
+  background: #022;
+  color: #0ff;
+  cursor: pointer;
+}
+.game-overlay-button--primary {
+  background: #044;
+}

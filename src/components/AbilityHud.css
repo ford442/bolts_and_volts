@@ -1,0 +1,41 @@
+/* Ability overlay (AbilityHud.tsx). The game loop sets --hud-accent and data-state on its root, and the fill width. */
+
+.ability-hud {
+  margin-top: 6px;
+  width: 160px;
+}
+.ability-hud-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: baseline;
+}
+.ability-hud-character {
+  font-weight: 700;
+  color: var(--hud-accent, #fff);
+}
+.ability-hud-ability {
+  opacity: 0.85;
+}
+.ability-hud-bar {
+  margin-top: 3px;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.15);
+  overflow: hidden;
+}
+.ability-hud-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--hud-accent, #fff);
+}
+
+.ability-hud-state {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+[data-state='ready'] > div > .ability-hud-state { color: #7dff9b; }
+[data-state='active'] > div > .ability-hud-state { color: var(--hud-accent, #fff); }
+[data-state='cooldown'] > div > .ability-hud-state { color: #ff9f5a; }
+[data-state='cooldown'] .ability-hud-fill { opacity: 0.55; }

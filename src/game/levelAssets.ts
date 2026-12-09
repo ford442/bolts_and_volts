@@ -1,9 +1,7 @@
 import type { Renderer } from '../gl/renderer';
-import type { BackgroundLayer, DecorItem, DecorLayers } from '../gl/scene';
+import { emptyDecorLayers, type BackgroundLayer, type DecorItem, type DecorLayers } from '../gl/scene';
 import type { TextureObject } from '../gl/textures';
 import type { BackgroundLayerConfig, DecorConfig } from '../lib/levelData';
-
-export const EMPTY_DECOR_LAYERS: DecorLayers = { distant: [], mid: [], foreground: [] };
 
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
 
@@ -78,7 +76,7 @@ export const createLevelAssetLoader = (renderer: Renderer, logPrefix: () => stri
       })
     );
 
-    const layers: DecorLayers = { distant: [], mid: [], foreground: [] };
+    const layers: DecorLayers = emptyDecorLayers();
     for (const item of loaded) {
       if (!item) continue;
       layers[item.layer].push(item);
