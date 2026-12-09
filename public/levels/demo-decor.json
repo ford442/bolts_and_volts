@@ -1,4 +1,5 @@
 {
+  "$schema": "./level.schema.json",
   "name": "Decor Depth Demo",
   "description": "Demonstrates non-collision decor with multiple depth layers.",
   "spawn": { "x": -2.0, "y": -1.5 },

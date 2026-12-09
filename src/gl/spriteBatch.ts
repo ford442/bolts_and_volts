@@ -24,7 +24,7 @@ export type SpriteInstance = {
   sheetH: number;
   flip: boolean;
   alpha: number;
-  /** RGB multiplier and 0..1 desaturate amount, as `Tint` in renderer.ts. */
+  /** RGB multiplier and 0..1 desaturate amount, as `Tint` in sprites.ts. */
   tintR: number;
   tintG: number;
   tintB: number;
@@ -38,6 +38,27 @@ export const newSpriteInstance = (): SpriteInstance => ({
   flip: false, alpha: 1,
   tintR: 1, tintG: 1, tintB: 1, tintDesaturate: 0,
 });
+
+/**
+ * Reset `s` to an untinted, unflipped, fully opaque quad at `x, y` showing the whole of a `sheet`-sized texture, and
+ * return it. Callers then override what differs (frame, flip, alpha, tint) and push it.
+ */
+export const spriteAt = (
+  s: SpriteInstance,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  sheet: { width: number; height: number },
+): SpriteInstance => {
+  s.x = x; s.y = y; s.w = w; s.h = h;
+  s.frameX = 0; s.frameY = 0; s.frameW = sheet.width; s.frameH = sheet.height;
+  s.sheetW = sheet.width; s.sheetH = sheet.height;
+  s.flip = false;
+  s.alpha = 1;
+  s.tintR = 1; s.tintG = 1; s.tintB = 1; s.tintDesaturate = 0;
+  return s;
+};
 
 /** Floats per instance, in shader attribute order: model (4), frame (4), sheet+flip+alpha (4), tint (4). */
 export const INSTANCE_FLOATS = 16;

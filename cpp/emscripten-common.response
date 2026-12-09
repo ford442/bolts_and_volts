@@ -1,6 +1,10 @@
 cpp/src/main.cpp
 cpp/src/Game.cpp
 cpp/src/sim/Simulation.cpp
+cpp/src/sim/Collision.cpp
+cpp/src/sim/Movers.cpp
+cpp/src/sim/Triggers.cpp
+cpp/src/sim/Courier.cpp
 cpp/src/sim/PlatformGrid.cpp
 -o src/wasm/main.js
 -std=c++17

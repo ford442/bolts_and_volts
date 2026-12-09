@@ -1,4 +1,5 @@
 {
+  "$schema": "./level.schema.json",
   "name": "Voltage Valley - First Steps",
   "description": "Learn to run, jump, and use character abilities. Bolts can ground-pound through the air, Volts can hover!",
   "spawn": { "x": -2.0, "y": -1.5 },

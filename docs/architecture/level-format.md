@@ -3,21 +3,26 @@
 Complete schema for level JSON files in `public/levels/` and the manifest that lists them.
 Verified against the loaders as of this writing:
 
+- `src/lib/levelSchema.ts` — the format itself, defined once with Valibot: the TS types are inferred from it, the normalizer and the validator walk it, and `public/levels/level.schema.json` is generated from it (`npm run gen:level-schema`)
 - `src/lib/levelData.ts` — `normalizeLevelData`, `extractBackgroundLayerConfigs`, `extractDecorConfigs`
 - `src/game/levelAssets.ts` — `loadBackgroundLayers`, `loadDecorLayers`
 - `src/lib/levelManifest.ts` — `normalizeLevelManifest`
-- `cpp/src/Game.cpp` — `Game::loadLevel` (copies the fields into a `LevelSpec` for `Simulation::loadLevel`, `cpp/src/sim/`)
+- `cpp/src/Game.cpp` — `Game::loadLevel` (copies the already-normalized fields into a `LevelSpec` for `Simulation::loadLevel`, `cpp/src/sim/`, without checking them again)
 
 ## How a level is loaded
 
-1. `GameCanvas` fetches `/levels/manifest.json`, then `/levels/<file>` for the selected entry.
-2. `normalizeLevelData` validates the JSON and splits it in two:
+1. The level loader (`src/game/levelLoader.ts`) fetches `/levels/manifest.json`, then `/levels/<file>` for the selected entry.
+2. `normalizeLevelData` reads the JSON against the schema and splits it in two:
    - **Core level** (`name`, `description`, `spawn`, `bounds`, `killY`, `camera`, `platforms` (with `oneWay` / `patrol`), `goals`, `checkpoints`, `hazards`, `payload`, `terminals`, `launchers`) is passed to C++ via `Game::loadLevel`. Only these whitelisted keys reach WASM, as plain numbers (C++ never parses JSON).
    - **TS-only data** (`backgroundLayers`, `decor`, per-platform `visual`, `author`) stays in the renderer/UI layer. C++ never sees it.
-3. Parsing is **lenient**: malformed entries are skipped or defaulted rather than rejected, so a broken level still boots.
-4. `validateLevel` (`src/lib/levelValidator.ts`) walks the same JSON and reports everything the loader dropped or defaulted. Each message has the form
+3. Parsing is **lenient** (`parseLenient`): a malformed list entry is skipped and a malformed optional value is left out (so its default applies) rather than the level being rejected, so a broken level still boots. What reaches C++ is complete and finite.
+4. `validateLevel` (`src/lib/levelValidator.ts`) walks the same JSON against the same schema (messages come from hints attached to it; cross-field checks such as a spawn below `killY` are its own rules) and reports everything the loader dropped or defaulted. Each message has the form
    `[level <id> (<file>)] platforms[3].size.y: expected finite number, found string "abc" — entry skipped`.
    Errors go to `console.error`, warnings to `console.warn`; a valid level logs nothing. In dev builds a banner also shows the counts and the first issue. It re-runs on every load, including `R` reload. Absent optional sections (`camera`, `decor`, `backgroundLayers`) are never reported.
+
+## Editor support
+
+Every shipped level starts with `"$schema": "./level.schema.json"`. Editors that read JSON Schema (VS Code does out of the box) then autocomplete field names and flag typos, wrong types and unknown keys while you type. The file is generated; never edit it by hand. After changing `src/lib/levelSchema.ts`, run `npm run gen:level-schema` (a unit test fails while it is stale). The `$schema` key is ignored by the game.
 
 ## Coordinate system
 

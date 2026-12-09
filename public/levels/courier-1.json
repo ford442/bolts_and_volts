@@ -1,4 +1,5 @@
 {
+  "$schema": "./level.schema.json",
   "name": "Courier Run - Special Delivery",
   "description": "Grab the package and carry it to the drop-off. Hop the patrolling cat, and let Volts (C to switch) open the laser gate at the terminal with E. Touching a hazard sends you and the package back to the start.",
   "author": "Core Team",

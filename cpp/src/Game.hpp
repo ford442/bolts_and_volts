@@ -5,10 +5,17 @@
 #include <string>
 #include <cstdint>
 #include <emscripten/val.h>
+#include <emscripten/wire.h>
 #include "Types.hpp"
 #include "ParticleSystem.hpp"
 #include "sim/Simulation.hpp"
 
+
+// Typed `val`s: main.cpp registers a TypeScript type for each, so the generated src/wasm/main.d.ts is precise.
+EMSCRIPTEN_DECLARE_VAL_TYPE(SoundCallback);          // (soundName: string) => void
+EMSCRIPTEN_DECLARE_VAL_TYPE(LevelCompleteCallback);  // () => void
+EMSCRIPTEN_DECLARE_VAL_TYPE(CheckpointCallback);     // (index: number) => void
+EMSCRIPTEN_DECLARE_VAL_TYPE(LevelValue);             // CoreLevel (src/lib/levelSchema.ts), already normalized
 
 // embind adapter around Simulation (cpp/src/sim): parses level values into a LevelSpec, forwards input and fixed
 // ticks, turns simulation events into particles, sounds and the level-complete callback, and packs the frame
@@ -18,16 +25,13 @@ public:
     Game();
     void update(float deltaTime);
     void handleInput(const InputState& input);
-    void setSoundCallback(emscripten::val callback);
-    void loadLevel(const emscripten::val& level);
-    void setLevelCompleteCallback(emscripten::val callback);
+    void setSoundCallback(SoundCallback callback);
+    void loadLevel(const LevelValue& level);
+    void setLevelCompleteCallback(LevelCompleteCallback callback);
     // Called with the checkpoint's index each time the player enters one (see SimEventType::CheckpointReached).
-    void setCheckpointCallback(emscripten::val callback);
+    void setCheckpointCallback(CheckpointCallback callback);
     // Re-apply a saved checkpoint after loadLevel (which always resets to the spawn). False: no such checkpoint.
     bool restoreCheckpoint(int index);
-    Vec2 getPlayerPosition() const;
-    Vec2 getPlayerSize() const;
-    Vec2 getCameraPosition() const;
     std::string getLevelName() const;
     std::string getLevelDescription() const;
 
@@ -36,14 +40,9 @@ public:
     int captureFrame();
     uintptr_t framePtr() const;
 
-    // === Two-character (Bolts & Volts) API ===
-    float getMoveSpeed() const;
-    float getJumpStrength() const;
+    // Bolts <-> Volts (the C hotkey). The ability itself is the abilityKey of handleInput; character, ability state and
+    // cooldown reach JS in the snapshot.
     void switchCharacter();
-    int getCurrentCharacter() const; // 0 = Bolts, 1 = Volts
-    void useAbility();              // Activate character-specific ability
-    int getAbilityState() const;    // 0 = Ready, 1 = Active, 2 = Cooldown
-    float getAbilityCooldownPercent() const; // 0.0 to 1.0
 
 private:
     void dispatchEvents();

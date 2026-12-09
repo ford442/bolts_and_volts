@@ -1,0 +1,149 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createLevelLoader, type LevelLoaderDeps, type LevelMetadata } from '../../src/game/levelLoader';
+import type { SceneAssets } from '../../src/game/loop';
+import { emptyProgress, type Progress } from '../../src/game/session';
+import type { BackgroundLayer, DecorLayers } from '../../src/gl/scene';
+import type { TextureObject } from '../../src/gl/textures';
+import type { CoreLevel } from '../../src/lib/levelData';
+import type { LevelManifestEntry } from '../../src/lib/levelManifest';
+
+const LEVELS: LevelManifestEntry[] = [
+  { id: 'a', file: 'a.json', name: 'Level A' },
+  { id: 'b', file: 'b.json', name: 'Level B', author: 'Manifest Author' },
+];
+
+const levelJson = (name: string) => ({
+  name,
+  spawn: { x: 0, y: 0 },
+  platforms: [{ position: { x: 0, y: -1 }, size: { x: 4, y: 0.5 } }],
+  goals: [{ position: { x: 3, y: 0 }, size: { x: 1, y: 1 } }],
+  checkpoints: [{ position: { x: 1, y: 0 }, size: { x: 1, y: 1 } }],
+  author: 'File Author',
+});
+
+type Deferred = { resolve: (value: { ok: boolean; status: number; json(): Promise<unknown> }) => void };
+
+const setup = (files: Record<string, unknown>, initialProgress: Progress = emptyProgress()) => {
+  const texture = {} as TextureObject;
+  const assets: SceneAssets = {
+    playerTexture: texture, platformTexture: texture, backgroundLayers: [], decorLayers: { distant: [], mid: [], foreground: [] },
+    platforms: [], platformVisualFlags: [], goals: [], launchers: [],
+  };
+  const loaded: CoreLevel[] = [];
+  const restored: number[] = [];
+  let knownCheckpoints = 1;
+  let progress = initialProgress;
+  const events: string[] = [];
+  const metadata: LevelMetadata[] = [];
+  const pending = new Map<string, Deferred>();
+  const deps: LevelLoaderDeps = {
+    fetch: (url) => {
+      const file = url.replace(/^.*levels\//, '').replace(/\?.*$/, '');
+      if (file in files) return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(structuredClone(files[file])) });
+      if (file.startsWith('slow-')) return new Promise((resolve) => pending.set(file, { resolve }));
+      return Promise.resolve({ ok: false, status: 404, json: () => Promise.reject(new Error('no body')) });
+    },
+    game: {
+      loadLevel: (level: CoreLevel) => { loaded.push(level); },
+      restoreCheckpoint: (index: number) => { restored.push(index); return index < knownCheckpoints; },
+      getLevelName: () => loaded.at(-1)?.name ?? '',
+      getLevelDescription: () => '',
+    },
+    levels: () => LEVELS,
+    assets,
+    loadBackgroundLayers: async (configs) => configs.map((c) => ({ ...c, texture }) as BackgroundLayer),
+    loadDecorLayers: async () => ({ distant: [], mid: [], foreground: [] }) as DecorLayers,
+    progress: () => progress,
+    saveProgress: (next) => { progress = next; },
+    playMusic: (url) => events.push(`music ${url}`),
+    disposed: () => false,
+    onTarget: (id) => events.push(`target ${id}`),
+    onSimLevel: (id) => events.push(`sim ${id}`),
+    onIssues: (issues) => events.push(issues ? `issues ${issues.errors}/${issues.warnings}` : 'no issues'),
+    onMetadata: (m) => metadata.push(m),
+    now: () => 42,
+  };
+  return {
+    deps, assets, loaded, restored, events, metadata, pending,
+    progress: () => progress,
+    setKnownCheckpoints: (n: number) => { knownCheckpoints = n; },
+  };
+};
+
+afterEach(() => vi.restoreAllMocks());
+
+describe('createLevelLoader', () => {
+  it('loads a level into the game and the scene, and reports its metadata', async () => {
+    const rig = setup({ 'a.json': levelJson('From File') });
+    const fetchSpy = vi.spyOn(rig.deps, 'fetch');
+    const { load } = createLevelLoader(rig.deps);
+    expect(await load('a')).toBe(true);
+    expect(fetchSpy).toHaveBeenCalledWith(expect.stringMatching(/levels\/a\.json$/));
+    expect(rig.loaded).toHaveLength(1);
+    expect(rig.assets.platforms).toBe(rig.loaded[0].platforms);
+    expect(rig.assets.goals).toEqual([{ position: { x: 3, y: 0 }, size: { x: 1, y: 1 } }]);
+    expect(rig.assets.platformVisualFlags).toEqual([true]);
+    expect(rig.events).toEqual(['target a', 'no issues', 'sim a', 'music ./background-music.mp3']);
+    expect(rig.metadata).toEqual([{ id: 'a', name: 'From File', description: '', author: 'File Author' }]);
+  });
+
+  it('cache-busts on request and reports validation issues', async () => {
+    const rig = setup({ 'b.json': { platforms: [] } });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'groupCollapsed').mockImplementation(() => {});
+    vi.spyOn(console, 'groupEnd').mockImplementation(() => {});
+    const fetchSpy = vi.spyOn(rig.deps, 'fetch');
+    const { load } = createLevelLoader(rig.deps);
+    await load('b', { cacheBust: true });
+    expect(fetchSpy).toHaveBeenCalledWith(expect.stringMatching(/levels\/b\.json\?ts=42$/));
+    expect(rig.events.some((e) => e.startsWith('issues '))).toBe(true);
+    expect(rig.metadata.at(-1)).toMatchObject({ id: 'b', name: 'Level B', author: 'Manifest Author' });
+  });
+
+  it('keeps the previous level on an HTTP error, with the default background and the manifest metadata', async () => {
+    const rig = setup({});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { load } = createLevelLoader(rig.deps);
+    expect(await load('b')).toBe(true);
+    expect(rig.loaded).toEqual([]);
+    expect(rig.events).toEqual(['target b', 'issues 1/0']);
+    expect(rig.assets.backgroundLayers).toHaveLength(1);
+    expect(rig.metadata).toEqual([{ id: 'b', name: 'Level B', description: '', author: 'Manifest Author' }]);
+  });
+
+  it('restores a saved checkpoint, forgets one the level no longer has, and forgets it on a restart', async () => {
+    const files = { 'a.json': levelJson('A') };
+    const saved: Progress = { completed: [], checkpoints: { a: 0 } };
+
+    const resume = setup(files, saved);
+    await createLevelLoader(resume.deps).load('a');
+    expect(resume.restored).toEqual([0]);
+    expect(resume.progress().checkpoints).toEqual({ a: 0 });
+
+    const edited = setup(files, saved);
+    edited.setKnownCheckpoints(0);
+    await createLevelLoader(edited.deps).load('a');
+    expect(edited.restored).toEqual([0]);
+    expect(edited.progress().checkpoints).toEqual({});
+
+    const restart = setup(files, saved);
+    await createLevelLoader(restart.deps).load('a', { restart: true });
+    expect(restart.restored).toEqual([]);
+    expect(restart.progress().checkpoints).toEqual({});
+  });
+
+  it('a slow earlier load that a later one replaced changes nothing and resolves false', async () => {
+    const levels: LevelManifestEntry[] = [{ id: 'slow', file: 'slow-1.json' }, { id: 'a', file: 'a.json' }];
+    const rig = setup({ 'a.json': levelJson('A') });
+    rig.deps.levels = () => levels;
+    const { load } = createLevelLoader(rig.deps);
+    const slow = load('slow');
+    await Promise.resolve();
+    expect(await load('a')).toBe(true);
+    rig.pending.get('slow-1.json')!.resolve({ ok: true, status: 200, json: () => Promise.resolve(levelJson('Slow')) });
+    expect(await slow).toBe(false);
+    expect(rig.loaded.map((l) => l.name)).toEqual(['A']);
+    expect(rig.metadata.map((m) => m.name)).toEqual(['A']);
+  });
+});

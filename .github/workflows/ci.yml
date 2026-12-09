@@ -47,6 +47,10 @@ jobs:
       - name: Build WASM (release flags)
         run: npm run build:wasm
 
+      # The release build's --emit-tsd regenerates src/wasm/main.d.ts from the embind block; the committed copy must match.
+      - name: Generated WASM types are committed
+        run: git diff --exit-code -- src/wasm/main.d.ts
+
       - name: Lint
         run: npm run lint
 

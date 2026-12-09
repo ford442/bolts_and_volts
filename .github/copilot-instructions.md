@@ -33,22 +33,23 @@ Bolts & Volts is a 2D platformer combining C++ game logic with a React/WebGL2 fr
 ### Core Components
 
 1. **Game Logic (C++/WASM)**
-   - Location: `cpp/src/` — gameplay rules in `sim/Simulation.cpp` (no emscripten; tested natively), embind adapter in `Game.cpp`, cosmetic particles in `ParticleSystem.hpp`
+   - Location: `cpp/src/` — gameplay rules in `sim/` (`Simulation.cpp`, `Collision.cpp`, `Movers.cpp`, `Triggers.cpp`, `Courier.cpp`; no emscripten; tested natively), embind adapter in `Game.cpp`, cosmetic particles in `ParticleSystem.hpp`
    - Compiled via Emscripten to `src/wasm/main.js`
-   - Exported functions: `update()`, `handleInput()`, `captureFrame()` + `framePtr()` (one float snapshot per frame, read via `HEAPF32`), `getPlayerPosition()`
+   - Exported functions: `update()`, `handleInput()`, `captureFrame()` + `framePtr()` (one float snapshot per frame, read via `HEAPF32`), `loadLevel()` (takes an already-normalized level)
    - Uses callbacks (`setSoundCallback`, `setLevelCompleteCallback`) for JavaScript interop
 
 2. **TypeScript/React Frontend** (`src/`)
    - **Components:**
      - `App.tsx` — Main layout with header, game canvas, footer
-     - `GameCanvas.tsx` — React shell; loads WASM/level/assets and starts the loop (`src/game/loop.ts`). No per-frame React state.
-   - **WebGL Rendering** (`gl/renderer.ts`)
-     - Sprite rendering with texture atlases and animation frame tracking
-     - Background parallax rendering
-     - Handles shader compilation, uniforms, buffer management
+     - `GameCanvas.tsx` — the view: canvas plus `overlays/*`, wired to `useGameRuntime.ts` (WASM, renderer, level loader, audio, the loop in `src/game/loop.ts`, teardown), `useAuthoringTools.ts` and the hotkey table (`src/game/hotkeys.ts`). No per-frame React state.
+   - **WebGL Rendering** (`gl/`)
+     - `renderer.ts` facade; `context.ts` (context attributes, loss/restore), `programs.ts` (shaders, VAOs, instanced draws), `textures.ts` (premultiplied `createImageBitmap` uploads into `texStorage2D`), `scene.ts` (`Scene` → sprites in paint order), `overlays.ts` (debug and authoring), `sprites.ts` (animation and foot metadata)
+     - Background parallax rendering; platforms tile their texture by world width
    - **WASM Loader** (`wasm/loader.ts`)
-     - Type definitions for WASM exports (Vec2, Platform, InputState, Game interface, GameModule with HEAPF32)
+     - Narrows the generated `wasm/main.d.ts` (`--emit-tsd`)
      - Dynamic import of the `createWasmModule` ES module factory
+   - **Level format** (`lib/levelSchema.ts`)
+     - One Valibot schema: inferred types, lenient normalizer (`lib/levelData.ts`), validator messages (`lib/levelValidator.ts`) and the generated `public/levels/level.schema.json`
    - **Audio** (`audio/AudioManager.ts`)
      - Web Audio API wrapper for SFX playback and looped music
 
@@ -60,19 +61,19 @@ Bolts & Volts is a 2D platformer combining C++ game logic with a React/WebGL2 fr
 ### Data Flow
 
 1. React renders `GameCanvas` with a canvas element
-2. On mount, `GameCanvas` loads WASM module and textures in parallel
+2. On mount, `useGameRuntime` loads WASM module and textures in parallel
 3. Game loop (via `requestAnimationFrame`):
    - Accumulate real time; per whole 1/60 s tick (max 4), call `handleInput()` then `update(1/60)`
    - Call `captureFrame()` once and decode the snapshot (`src/game/snapshot.ts`)
-   - Render via `Renderer.drawScene()`
+   - Render via `Renderer.drawScene(scene)`
 4. WASM calls back to JavaScript via `setSoundCallback` for audio events
 
 ### WASM-JavaScript Binding
 
-TypeScript interfaces in `src/wasm/loader.ts` mirror Emscripten bindings in `cpp/src/main.cpp`. When modifying WASM exports:
+`src/wasm/main.d.ts` is generated from the Emscripten bindings in `cpp/src/main.cpp`. When modifying WASM exports:
 - Update `cpp/src/main.cpp` with new Emscripten binding entries
-- Mirror changes in TypeScript interfaces (`src/wasm/loader.ts`)
-- Rebuild WASM: `npm run build:wasm`
+- Rebuild WASM: `npm run build:wasm` (regenerates `main.d.ts`; commit it)
+- Adjust the narrowing in `src/wasm/loader.ts` only if the new export takes a level or callback
 
 ## Key Conventions
 
@@ -85,15 +86,16 @@ TypeScript interfaces in `src/wasm/loader.ts` mirror Emscripten bindings in `cpp
 ### WebGL Rendering
 
 - **Shader uniforms:** Use `Renderer` class methods to set matrices, positions, and sampler uniforms. Shader source is imported as raw strings with `?raw` Vite query parameter.
-- **Texture atlases:** `animationMap` in `renderer.ts` defines sprite regions (row, frame count, frame size). Per-texture anchors can be stored to fine-tune sprite positioning.
-- **Buffer management:** Vertex/UV buffers and one VAO per quad kind are created once and reused (the VAO is bound together with its program); per-sprite uniforms are updated each draw, the projection only on resize.
+- **Texture atlases:** `animationMap` in `gl/sprites.ts` defines sprite regions (row, frame count, frame size) and per-frame `footPx`, the transparent rows under the feet.
+- **Blending:** textures are premultiplied on upload; blend `ONE, ONE_MINUS_SRC_ALPHA`, and premultiply solid colours.
+- **Buffer management:** buffers and one VAO per program are created once and reused; sprites are instanced (one draw per same-texture run), the projection is set only on resize.
 
 ### C++ / Emscripten
 
 - **Value objects:** Use Emscripten's `emscripten::value_object` for simple POD structs (Vec2, Platform, InputState, AnimationState, Particle).
 - **Vectors:** Use `emscripten::register_vector` to expose `std::vector` to JavaScript with `.get(index)` and `.size()` methods.
 - **Callbacks:** Store callbacks as `emscripten::val` and invoke with `.call<void>("soundCallback", sound_name)` or similar.
-- **JSON interop:** Use `emscripten::val` for plain JavaScript objects (e.g., level JSON passed from React).
+- **JSON interop:** Use `emscripten::val` for plain JavaScript objects (e.g., the normalized level passed from TypeScript; the readers in `Game.cpp` trust it).
 
 ### TypeScript & Linting
 
@@ -103,14 +105,14 @@ TypeScript interfaces in `src/wasm/loader.ts` mirror Emscripten bindings in `cpp
 
 ### File Organization
 
-- **Type definitions:** Interfaces for WASM exports are in `src/wasm/loader.ts`, not duplicated elsewhere.
+- **Type definitions:** WASM export types are generated into `src/wasm/main.d.ts`; level types are inferred from `src/lib/levelSchema.ts`. Neither is duplicated elsewhere.
 - **Shaders:** GLSL files in `src/gl/shaders/` imported as raw strings.
 - **Public assets:** All static files (sprites, audio, levels) in `public/` served at root URL during dev and build.
 
 ## Development Workflow
 
 1. **For game logic changes:** Edit `cpp/src/*.cpp/*.hpp`, run `npm run build:wasm`, then reload the browser.
-2. **For rendering changes:** Edit `src/gl/renderer.ts` or shaders, Vite will hot-reload automatically.
+2. **For rendering changes:** Edit `src/gl/` or shaders, Vite will hot-reload automatically.
 3. **For React/UI changes:** Edit `src/components/`, Vite handles hot-module replacement.
 4. **Before committing:** Run `npm run lint` and fix any warnings; run `npm run build` to verify production build succeeds.
 
@@ -118,5 +120,5 @@ TypeScript interfaces in `src/wasm/loader.ts` mirror Emscripten bindings in `cpp
 
 - **Canvas size:** The backing store follows the canvas's CSS box × `min(devicePixelRatio, 2)` (`src/lib/canvasSize.ts`); the 16:9 box and `maxWidth` come from App.tsx. The world is 10 units across the backing-store width.
 - **Camera system:** Follows player horizontally; camera position is set per-frame from WASM.
-- **Particle system:** Managed in WASM (physics, rotation, lifetime); rendered in JavaScript as simple quads.
+- **Particle system:** Managed in WASM (physics, lifetime; no rotation); rendered in JavaScript as simple quads.
 - **Audio context:** Resumed on first user interaction (key press) to comply with browser autoplay policies.

@@ -1,4 +1,6 @@
-import type { BackgroundLayer, DecorLayers, Renderer, SceneEntities, TextureObject } from '../gl/renderer';
+import type { Renderer } from '../gl/renderer';
+import { emptyScene, type BackgroundLayer, type DecorLayers, type Scene } from '../gl/scene';
+import type { TextureObject } from '../gl/textures';
 import type { AuthoringOverlay } from '../lib/authoring';
 import type { Game, GameModule, Platform } from '../wasm/loader';
 import type { CorePlatform } from '../lib/levelData';
@@ -99,8 +101,15 @@ export type GameLoopOptions = {
 export const startGameLoop = (options: GameLoopOptions): (() => void) => {
   const { module, game, renderer, input, assets } = options;
   const frame = createFrameState();
-  // readFrame refills these arrays in place, so one object covers every frame.
-  const entities: SceneEntities = { hazards: frame.hazards, payloads: frame.payloads, terminals: frame.terminals };
+  // One scene for every frame: the snapshot's arrays and objects are refilled in place by readFrame, so pointing at
+  // them once is enough; the rest is refreshed per frame from `assets` (a level load replaces its arrays).
+  const scene: Scene = emptyScene();
+  scene.camera = frame.camera;
+  scene.entities = { hazards: frame.hazards, payloads: frame.payloads, terminals: frame.terminals };
+  scene.particles = frame.particles;
+  scene.player.position = frame.player.position;
+  scene.player.size = frame.player.size;
+  scene.player.animation = frame.anim;
   let accumulator = 0;
   let lastTime: number | null = null;
   let rafId = 0;
@@ -137,28 +146,20 @@ export const startGameLoop = (options: GameLoopOptions): (() => void) => {
     readFrame(viewFrame(module.HEAPF32, game.framePtr(), length), frame);
     applyMovers(frame.movers, assets.platforms);
 
-    const cullDebug = options.cullDebug?.() ?? false;
-    renderer.drawScene(
-      frame.camera,
-      frame.player.position,
-      frame.player.size,
-      assets.platforms,
-      frame.particles,
-      assets.playerTexture,
-      assets.platformTexture,
-      assets.backgroundLayers,
-      assets.decorLayers,
-      assets.platformVisualFlags,
-      frame.anim,
-      assets.goals,
-      characterPresentation(frame.character).tint,
-      options.overlay?.(frame) ?? null,
-      cullDebug,
-      entities,
-      assets.launchers,
-      frame.abilityState,
-      frame.character,
-    );
+    scene.backgroundLayers = assets.backgroundLayers;
+    scene.decorLayers = assets.decorLayers;
+    scene.platforms = assets.platforms;
+    scene.platformVisualFlags = assets.platformVisualFlags;
+    scene.platformTexture = assets.platformTexture;
+    scene.goals = assets.goals;
+    scene.launchers = assets.launchers;
+    scene.player.texture = assets.playerTexture;
+    scene.player.tint = characterPresentation(frame.character).tint;
+    scene.player.abilityState = frame.abilityState;
+    scene.player.character = frame.character;
+    scene.authoring = options.overlay?.(frame) ?? null;
+    scene.cullDebug = options.cullDebug?.() ?? false;
+    renderer.drawScene(scene);
     options.afterDraw?.(frame);
     schedule();
   };

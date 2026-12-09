@@ -1,0 +1,789 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Bolts & Volts level",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Path or URL of this JSON Schema (editor hint; ignored by the game)."
+    },
+    "name": {
+      "type": "string",
+      "description": "Shown in the HUD (C++ default: \"untitled-level\"; the UI falls back to the manifest name)."
+    },
+    "description": {
+      "type": "string",
+      "description": "Shown under the name."
+    },
+    "author": {
+      "type": "string",
+      "description": "Shown as \"by ...\" (UI only)."
+    },
+    "spawn": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number",
+          "description": "World units, +x is right."
+        },
+        "y": {
+          "type": "number",
+          "description": "World units, +y is up."
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "description": "Where the player starts (centre of its body)."
+    },
+    "bounds": {
+      "type": "object",
+      "properties": {
+        "min": {
+          "type": "object",
+          "properties": {
+            "x": {
+              "type": "number",
+              "description": "World units, +x is right."
+            },
+            "y": {
+              "type": "number",
+              "description": "World units, +y is up."
+            }
+          },
+          "required": [
+            "x",
+            "y"
+          ],
+          "description": "Lowest camera centre."
+        },
+        "max": {
+          "type": "object",
+          "properties": {
+            "x": {
+              "type": "number",
+              "description": "World units, +x is right."
+            },
+            "y": {
+              "type": "number",
+              "description": "World units, +y is up."
+            }
+          },
+          "required": [
+            "x",
+            "y"
+          ],
+          "description": "Highest camera centre."
+        }
+      },
+      "required": [
+        "min",
+        "max"
+      ],
+      "description": "Clamps the camera centre. Also the default kill plane (8 units under min.y) and the world-layer fallback rectangle.",
+      "additionalProperties": false
+    },
+    "killY": {
+      "type": "number",
+      "description": "World y of the kill plane: a player wholly below it respawns. Default: 8 under bounds.min.y, else under the lowest platform."
+    },
+    "camera": {
+      "type": "object",
+      "properties": {
+        "followY": {
+          "type": "boolean",
+          "description": "true: the camera also follows the player vertically (default false)."
+        },
+        "verticalDeadzone": {
+          "type": "number",
+          "description": "With followY: vertical slack before the camera moves (default 0.75, at least 0)."
+        },
+        "lookAheadY": {
+          "type": "number",
+          "description": "With followY: how far the camera leads a rise or fall (default 0.8)."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "platforms": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World units, +x is right."
+              },
+              "y": {
+                "type": "number",
+                "description": "World units, +y is up."
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "description": "Centre of the box, world units."
+          },
+          "size": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World units, +x is right."
+              },
+              "y": {
+                "type": "number",
+                "description": "World units, +y is up."
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "description": "Full width and height, world units."
+          },
+          "visual": {
+            "type": "boolean",
+            "description": "false: collides but is not drawn (e.g. to match a painted background)."
+          },
+          "oneWay": {
+            "type": "boolean",
+            "description": "true: only the top is solid, for a body coming down onto it."
+          },
+          "patrol": {
+            "type": "object",
+            "properties": {
+              "x0": {
+                "type": "number",
+                "description": "Path start x."
+              },
+              "y0": {
+                "type": "number",
+                "description": "Path start y."
+              },
+              "x1": {
+                "type": "number",
+                "description": "Path end x."
+              },
+              "y1": {
+                "type": "number",
+                "description": "Path end y."
+              },
+              "speed": {
+                "type": "number",
+                "description": "Units per second (> 0; a negative speed uses its absolute value)."
+              }
+            },
+            "required": [
+              "x0",
+              "y0",
+              "x1",
+              "y1",
+              "speed"
+            ],
+            "description": "Makes the platform move back and forth between (x0, y0) and (x1, y1), starting at the point of the path nearest `position`.",
+            "additionalProperties": false
+          },
+          "label": {
+            "description": "Free-form note for authors; ignored by the game."
+          }
+        },
+        "required": [
+          "position",
+          "size"
+        ],
+        "description": "A solid box (or a one-way, or a moving platform).",
+        "additionalProperties": false
+      },
+      "description": "Solid boxes, in resolve order. Missing, empty or all invalid: a built-in fallback set is loaded."
+    },
+    "goals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World units, +x is right."
+              },
+              "y": {
+                "type": "number",
+                "description": "World units, +y is up."
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "description": "Centre of the box, world units."
+          },
+          "size": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World units, +x is right."
+              },
+              "y": {
+                "type": "number",
+                "description": "World units, +y is up."
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "description": "Full width and height, world units."
+          },
+          "label": {
+            "description": "Free-form note for authors; ignored by the game."
+          }
+        },
+        "required": [
+          "position",
+          "size"
+        ],
+        "additionalProperties": false
+      },
+      "description": "Touching one completes the level."
+    },
+    "checkpoints": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World units, +x is right."
+              },
+              "y": {
+                "type": "number",
+                "description": "World units, +y is up."
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "description": "Centre of the box, world units."
+          },
+          "size": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World units, +x is right."
+              },
+              "y": {
+                "type": "number",
+                "description": "World units, +y is up."
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "description": "Full width and height, world units."
+          },
+          "label": {
+            "description": "Free-form note for authors; ignored by the game."
+          }
+        },
+        "required": [
+          "position",
+          "size"
+        ],
+        "additionalProperties": false
+      },
+      "description": "Entering one makes its centre the respawn point."
+    },
+    "hazards": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World units, +x is right."
+              },
+              "y": {
+                "type": "number",
+                "description": "World units, +y is up."
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "description": "Centre of the box, world units."
+          },
+          "size": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World units, +x is right."
+              },
+              "y": {
+                "type": "number",
+                "description": "World units, +y is up."
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "description": "Full width and height, world units."
+          },
+          "patrol": {
+            "type": "object",
+            "properties": {
+              "x0": {
+                "type": "number",
+                "description": "Left end of the patrol."
+              },
+              "x1": {
+                "type": "number",
+                "description": "Right end of the patrol (x0 and x1 are swapped if reversed)."
+              },
+              "speed": {
+                "type": "number",
+                "description": "Units per second (> 0; a negative speed uses its absolute value)."
+              }
+            },
+            "required": [
+              "x0",
+              "x1",
+              "speed"
+            ],
+            "description": "Patrols x in [x0, x1] at a constant speed.",
+            "additionalProperties": false
+          },
+          "label": {
+            "description": "Free-form note for authors; ignored by the game."
+          }
+        },
+        "required": [
+          "position",
+          "size"
+        ],
+        "description": "Touching it while enabled respawns the player.",
+        "additionalProperties": false
+      },
+      "description": "Touching an enabled one respawns the player."
+    },
+    "payload": {
+      "type": "object",
+      "properties": {
+        "position": {
+          "type": "object",
+          "properties": {
+            "x": {
+              "type": "number",
+              "description": "World units, +x is right."
+            },
+            "y": {
+              "type": "number",
+              "description": "World units, +y is up."
+            }
+          },
+          "required": [
+            "x",
+            "y"
+          ],
+          "description": "Centre of the box, world units."
+        },
+        "size": {
+          "type": "object",
+          "properties": {
+            "x": {
+              "type": "number",
+              "description": "World units, +x is right."
+            },
+            "y": {
+              "type": "number",
+              "description": "World units, +y is up."
+            }
+          },
+          "required": [
+            "x",
+            "y"
+          ],
+          "description": "Full width and height, world units."
+        },
+        "label": {
+          "description": "Free-form note for authors; ignored by the game."
+        }
+      },
+      "required": [
+        "position",
+        "size"
+      ],
+      "description": "The package: present, the goals only complete while it is carried.",
+      "additionalProperties": false
+    },
+    "terminals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World units, +x is right."
+              },
+              "y": {
+                "type": "number",
+                "description": "World units, +y is up."
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "description": "Centre of the box, world units."
+          },
+          "size": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World units, +x is right."
+              },
+              "y": {
+                "type": "number",
+                "description": "World units, +y is up."
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "description": "Full width and height, world units."
+          },
+          "disablesHazard": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Index into the level's valid hazards that Volts disables with the ability key."
+          },
+          "label": {
+            "description": "Free-form note for authors; ignored by the game."
+          }
+        },
+        "required": [
+          "position",
+          "size",
+          "disablesHazard"
+        ],
+        "additionalProperties": false
+      },
+      "description": "Volts uses one with the ability key to disable a hazard."
+    },
+    "launchers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World units, +x is right."
+              },
+              "y": {
+                "type": "number",
+                "description": "World units, +y is up."
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "description": "Centre of the box, world units."
+          },
+          "size": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World units, +x is right."
+              },
+              "y": {
+                "type": "number",
+                "description": "World units, +y is up."
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "description": "Full width and height, world units."
+          },
+          "velocity": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World units, +x is right."
+              },
+              "y": {
+                "type": "number",
+                "description": "World units, +y is up."
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "description": "The player's whole velocity on entering it, units/s."
+          },
+          "label": {
+            "description": "Free-form note for authors; ignored by the game."
+          }
+        },
+        "required": [
+          "position",
+          "size",
+          "velocity"
+        ],
+        "description": "Entering it replaces the player's velocity.",
+        "additionalProperties": false
+      },
+      "description": "Entering one sets the player's velocity."
+    },
+    "backgroundLayers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "image": {
+            "type": "string",
+            "description": "Image URL relative to the page (files in public/ are served from the site root), e.g. \"./background.webp\"."
+          },
+          "mode": {
+            "enum": [
+              "parallax",
+              "world"
+            ],
+            "type": "string",
+            "description": "\"parallax\" (default): a screen-filling layer that scrolls with the camera. \"world\": an image placed in world space."
+          },
+          "scrollFactorX": {
+            "type": "number",
+            "description": "Parallax: horizontal scroll per camera unit (default 0.4)."
+          },
+          "scrollFactorY": {
+            "type": "number",
+            "description": "Parallax: vertical scroll per camera unit (default 0); needs camera.followY."
+          },
+          "scale": {
+            "type": "number",
+            "description": "Parallax: image scale (default 1, at least 0.01)."
+          },
+          "offsetY": {
+            "type": "number",
+            "description": "Parallax: vertical offset (default 0)."
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World units, +x is right."
+              },
+              "y": {
+                "type": "number",
+                "description": "World units, +y is up."
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "description": "World: centre of the image (default: centre of bounds)."
+          },
+          "size": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World units, +x is right."
+              },
+              "y": {
+                "type": "number",
+                "description": "World units, +y is up."
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "description": "World: full size of the image (default: bounds width, height from the image aspect)."
+          },
+          "parallaxX": {
+            "type": "number",
+            "description": "World: 1 (default) is locked to the world; less drifts slower than the camera."
+          },
+          "parallaxY": {
+            "type": "number",
+            "description": "World: 1 (default) is locked to the world; less drifts slower than the camera."
+          },
+          "label": {
+            "description": "Free-form note for authors; ignored by the game."
+          }
+        },
+        "required": [
+          "image"
+        ],
+        "description": "One background layer; which keys apply depends on `mode`.",
+        "additionalProperties": false
+      },
+      "description": "Drawn back to front. Absent: the default background."
+    },
+    "decor": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "image": {
+            "type": "string",
+            "description": "Image URL (non-empty). `texture` is an alias."
+          },
+          "texture": {
+            "type": "string",
+            "description": "Alias of `image`, used when `image` is not a string."
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World units, +x is right."
+              },
+              "y": {
+                "type": "number",
+                "description": "World units, +y is up."
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "description": "Centre of the box, world units."
+          },
+          "size": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World units, +x is right."
+              },
+              "y": {
+                "type": "number",
+                "description": "World units, +y is up."
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "description": "Full size, world units (default: from the image)."
+          },
+          "layer": {
+            "enum": [
+              "distant",
+              "far",
+              "mid",
+              "foreground",
+              "front"
+            ],
+            "type": "string",
+            "description": "Draw order: distant/far (behind platforms), mid (default, between platforms and goals), foreground/front (over everything)."
+          },
+          "parallaxFactor": {
+            "type": "number",
+            "description": "Parallax on both axes (1 = locked to the world)."
+          },
+          "parallax": {
+            "type": "number",
+            "description": "Alias of parallaxFactor."
+          },
+          "parallaxX": {
+            "type": "number",
+            "description": "Horizontal parallax (default: parallaxFactor)."
+          },
+          "parallaxY": {
+            "type": "number",
+            "description": "Vertical parallax (default: parallaxFactor)."
+          },
+          "scrollFactorX": {
+            "type": "number",
+            "description": "Alias of parallaxX."
+          },
+          "scrollFactorY": {
+            "type": "number",
+            "description": "Alias of parallaxY."
+          },
+          "uv": {
+            "type": "array",
+            "items": [
+              {
+                "type": "number",
+                "description": "x"
+              },
+              {
+                "type": "number",
+                "description": "y"
+              },
+              {
+                "type": "number",
+                "description": "w"
+              },
+              {
+                "type": "number",
+                "description": "h"
+              }
+            ],
+            "minItems": 4,
+            "additionalItems": false,
+            "description": "[x, y, w, h] in source-image pixels, w and h > 0 (default: the whole image)."
+          },
+          "offsetY": {
+            "type": "number",
+            "description": "Moves the item down by this many world units."
+          },
+          "label": {
+            "description": "Free-form note for authors; ignored by the game."
+          }
+        },
+        "required": [
+          "position"
+        ],
+        "description": "An image placed in the world on one of three layers.",
+        "additionalProperties": false
+      },
+      "description": "Images placed in the world."
+    }
+  },
+  "required": [],
+  "description": "A Bolts & Volts level. World units; +y is up; positions are box centres.",
+  "additionalProperties": false
+}
