@@ -208,6 +208,12 @@ void Game::loadLevel(const val& level) {
     levelName = readString(level, "name", "untitled-level");
     levelDescription = readString(level, "description", "");
     sim.loadLevel(spec);
+    // Nothing from the previous level carries over: undelivered events (a callback that loads a level mid-dispatch
+    // stops the rest of that dispatch), its particles, and the key edges (a key held through the load is not a press).
+    sim.drainEvents(pendingEvents);
+    pendingEvents.clear();
+    particleSystem.clear();
+    sim.resyncInput();
 }
 
 void Game::handleInput(const InputState& input) {
@@ -221,11 +227,6 @@ void Game::update(float deltaTime) {
     // Age existing particles before this tick's events spawn new ones.
     particleSystem.update(dt);
     sim.update(dt);
-    dispatchEvents();
-}
-
-void Game::useAbility() {
-    sim.useAbility();
     dispatchEvents();
 }
 
@@ -266,12 +267,6 @@ void Game::dispatchEvents() {
 }
 
 
-Vec2 Game::getPlayerPosition() const { return sim.player().position; }
-
-Vec2 Game::getPlayerSize() const { return sim.player().size; }
-
-Vec2 Game::getCameraPosition() const { return sim.camera(); }
-
 std::string Game::getLevelName() const { return levelName; }
 
 std::string Game::getLevelDescription() const { return levelDescription; }
@@ -304,9 +299,9 @@ int Game::captureFrame() {
     out[ANIM_STATE] = static_cast<float>(static_cast<int>(animation.currentState));
     out[ANIM_FRAME] = static_cast<float>(animation.currentFrame);
     out[FACING_LEFT] = animation.facingLeft ? 1.0f : 0.0f;
-    out[CHARACTER] = static_cast<float>(getCurrentCharacter());
-    out[ABILITY_STATE] = static_cast<float>(getAbilityState());
-    out[ABILITY_COOLDOWN] = getAbilityCooldownPercent();
+    out[CHARACTER] = static_cast<float>(static_cast<int>(sim.character()));
+    out[ABILITY_STATE] = static_cast<float>(static_cast<int>(sim.abilityState()));
+    out[ABILITY_COOLDOWN] = sim.abilityCooldownPercent();
     out[PARTICLE_COUNT] = static_cast<float>(particles.size());
     out[HAZARD_COUNT] = static_cast<float>(hazards.size());
     out[PAYLOAD_COUNT] = static_cast<float>(payloadCount);
@@ -348,15 +343,3 @@ int Game::captureFrame() {
 uintptr_t Game::framePtr() const {
     return reinterpret_cast<uintptr_t>(frameBuffer.data());
 }
-
-// === Bolts & Volts character system ===
-
-float Game::getMoveSpeed() const { return sim.moveSpeed(); }
-
-float Game::getJumpStrength() const { return sim.jumpStrength(); }
-
-int Game::getCurrentCharacter() const { return static_cast<int>(sim.character()); }
-
-int Game::getAbilityState() const { return static_cast<int>(sim.abilityState()); }
-
-float Game::getAbilityCooldownPercent() const { return sim.abilityCooldownPercent(); }

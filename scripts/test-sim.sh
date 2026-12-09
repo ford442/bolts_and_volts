@@ -26,7 +26,8 @@ mkdir -p "$OUT_DIR"
 # -ffp-contract=off: no fused multiply-add (wasm has none), so the native float math matches the browser build.
 "$CXX" -std=c++17 -O1 -g -Wall -Wextra -Werror -ffp-contract=off ${CXXFLAGS:-} \
   -Icpp/src -Itests/native/third_party \
-  tests/native/sim_tests.cpp cpp/src/sim/Simulation.cpp cpp/src/sim/PlatformGrid.cpp \
+  tests/native/sim_tests.cpp cpp/src/sim/Simulation.cpp cpp/src/sim/Collision.cpp cpp/src/sim/Movers.cpp \
+  cpp/src/sim/Triggers.cpp cpp/src/sim/Courier.cpp cpp/src/sim/PlatformGrid.cpp \
   -o "$OUT_DIR/sim_tests"
 
 exec "$OUT_DIR/sim_tests" "$@"

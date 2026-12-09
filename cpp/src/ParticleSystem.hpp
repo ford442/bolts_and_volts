@@ -14,8 +14,6 @@ struct Particle {
     float life;      // Remaining life in seconds
     float maxLife;   // Total life duration
     float size;
-    float rotation;
-    float angularVelocity;
 };
 
 // xorshift32. Particles are the only consumer; the simulation uses no randomness.
@@ -52,26 +50,28 @@ public:
             } else {
                 it->position.x += it->velocity.x * deltaTime;
                 it->position.y += it->velocity.y * deltaTime;
-                it->rotation += it->angularVelocity * deltaTime;
                 ++it;
             }
         }
     }
 
-    void emit(Vec2 position, Vec2 velocity, float life, float size, float angularVelocity = 0.0f) {
+    void emit(Vec2 position, Vec2 velocity, float life, float size) {
         Particle p;
         p.position = position;
         p.velocity = velocity;
         p.life = life;
         p.maxLife = life;
         p.size = size;
-        p.rotation = 0.0f;
-        p.angularVelocity = angularVelocity;
         particles.push_back(p);
     }
 
+    // Drop every live particle (a level load: the old level's bursts do not carry over).
+    void clear() { particles.clear(); }
+
     // `playerSize` places each burst relative to the player box (feet, mid-body). Random draws are sequenced in
     // named locals: argument evaluation order is unspecified, and replays must not depend on the compiler.
+    // Particles are drawn unrotated, so nothing uses a spin; each burst still takes the draw that used to pick one
+    // (`skipSpin`), which keeps every later position in the sequence where it was.
     void onEvent(const SimEvent& event, Vec2 playerSize) {
         const Vec2 at = event.position;
         const Vec2 feet = { at.x, at.y - playerSize.y * 0.5f };
@@ -84,16 +84,16 @@ public:
                 for (int i = 0; i < 10; ++i) {
                     const float angle = rng.unit() * PI;
                     const float speed = 1.0f + rng.unit() * 2.0f;
-                    const float spin = rng.centered() * 10.0f;
-                    emit(feet, { std::cos(angle) * speed * 0.5f, std::sin(angle) * speed * 0.5f }, 0.5f, 0.1f, spin);
+                    skipSpin();
+                    emit(feet, { std::cos(angle) * speed * 0.5f, std::sin(angle) * speed * 0.5f }, 0.5f, 0.1f);
                 }
                 break;
             case SimEventType::Landed:
                 for (int i = 0; i < 10; ++i) {
                     const float angle = rng.unit() * PI;
                     const float speed = 1.0f + rng.unit() * 2.0f;
-                    const float spin = rng.centered() * 10.0f;
-                    emit(feet, { std::cos(angle) * speed, std::abs(std::sin(angle) * speed * 0.5f) }, 0.3f, 0.08f, spin);
+                    skipSpin();
+                    emit(feet, { std::cos(angle) * speed, std::abs(std::sin(angle) * speed * 0.5f) }, 0.3f, 0.08f);
                 }
                 break;
             case SimEventType::PoundStarted: {
@@ -101,8 +101,8 @@ public:
                 for (int i = 0; i < 8; ++i) {
                     const float angle = rng.unit() * TAU;
                     const float speed = 1.5f + rng.unit() * 1.5f;
-                    const float spin = rng.centered() * 15.0f;
-                    emit(origin, { std::cos(angle) * speed * 0.3f, -std::abs(std::sin(angle) * speed) }, 0.4f, 0.12f, spin);
+                    skipSpin();
+                    emit(origin, { std::cos(angle) * speed * 0.3f, -std::abs(std::sin(angle) * speed) }, 0.4f, 0.12f);
                 }
                 break;
             }
@@ -110,31 +110,31 @@ public:
                 for (int i = 0; i < 14; ++i) {
                     const float angle = rng.unit() * PI;
                     const float speed = 2.0f + rng.unit() * 3.0f;
-                    const float spin = rng.centered() * 12.0f;
-                    emit(feet, { std::cos(angle) * speed, std::abs(std::sin(angle) * speed * 0.7f) }, 0.5f, 0.12f, spin);
+                    skipSpin();
+                    emit(feet, { std::cos(angle) * speed, std::abs(std::sin(angle) * speed * 0.7f) }, 0.5f, 0.12f);
                 }
                 break;
             case SimEventType::HoverStarted:
                 for (int i = 0; i < 6; ++i) {
                     const float angle = rng.unit() * TAU;
                     const float speed = 0.5f + rng.unit() * 0.8f;
-                    const float spin = rng.centered() * 20.0f;
-                    emit(feet, { std::cos(angle) * speed, std::sin(angle) * speed * 0.4f - 0.5f }, 0.6f, 0.06f, spin);
+                    skipSpin();
+                    emit(feet, { std::cos(angle) * speed, std::sin(angle) * speed * 0.4f - 0.5f }, 0.6f, 0.06f);
                 }
                 break;
             case SimEventType::HoverTick:
                 if (rng.unit() < 0.15f) {
                     const float angle = rng.unit() * TAU;
                     const float jitterX = rng.centered() * 0.3f;
-                    const float spin = rng.centered() * 10.0f;
-                    emit({ feet.x + jitterX, feet.y }, { std::cos(angle) * 0.3f, -0.5f }, 0.3f, 0.04f, spin);
+                    skipSpin();
+                    emit({ feet.x + jitterX, feet.y }, { std::cos(angle) * 0.3f, -0.5f }, 0.3f, 0.04f);
                 }
                 break;
             case SimEventType::Running:
                 if (rng.unit() < 0.10f) {
                     const float lift = 0.5f + rng.unit();
-                    const float spin = rng.centered() * 10.0f;
-                    emit(feet, { -event.velocity.x * 0.5f, lift }, 0.2f, 0.05f, spin);
+                    skipSpin();
+                    emit(feet, { -event.velocity.x * 0.5f, lift }, 0.2f, 0.05f);
                 }
                 break;
             case SimEventType::CharacterSwitched: {
@@ -142,8 +142,8 @@ public:
                 for (int i = 0; i < 6; ++i) {
                     const float angle = rng.unit() * TAU;
                     const float speed = 0.8f + rng.unit() * 1.2f;
-                    const float spin = rng.centered() * 8.0f;
-                    emit(origin, { std::cos(angle) * speed, std::sin(angle) * speed * 0.6f }, 0.35f, 0.07f, spin);
+                    skipSpin();
+                    emit(origin, { std::cos(angle) * speed, std::sin(angle) * speed * 0.6f }, 0.35f, 0.07f);
                 }
                 break;
             }
@@ -152,8 +152,8 @@ public:
                 for (int i = 0; i < 16; ++i) {
                     const float angle = rng.unit() * TAU;
                     const float speed = 1.0f + rng.unit() * 2.5f;
-                    const float spin = rng.centered() * 12.0f;
-                    emit(at, { std::cos(angle) * speed, std::sin(angle) * speed }, 0.45f, 0.1f, spin);
+                    skipSpin();
+                    emit(at, { std::cos(angle) * speed, std::sin(angle) * speed }, 0.45f, 0.1f);
                 }
                 break;
             case SimEventType::PayloadPickedUp:
@@ -163,8 +163,8 @@ public:
                 for (int i = 0; i < 8; ++i) {
                     const float angle = rng.unit() * PI;
                     const float speed = 0.8f + rng.unit() * 1.2f;
-                    const float spin = rng.centered() * 8.0f;
-                    emit(origin, { std::cos(angle) * speed, std::sin(angle) * speed }, 0.4f, 0.07f, spin);
+                    skipSpin();
+                    emit(origin, { std::cos(angle) * speed, std::sin(angle) * speed }, 0.4f, 0.07f);
                 }
                 break;
             }
@@ -178,6 +178,8 @@ public:
     }
 
 private:
+    void skipSpin() { rng.next(); }
+
     ParticleRng rng;
     std::vector<Particle> particles;
 };

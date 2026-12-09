@@ -191,6 +191,41 @@ TEST_CASE("a takeoff is not a landing and grants no coyote time") {
     CHECK_FALSE(has(tick(sim, JUMP), SimEventType::Jumped));
 }
 
+TEST_CASE("after resyncInput a key that is still held is not a press, and its release is not a jump cut") {
+    Simulation sim = load(floorLevel());
+    settle(sim);
+    SUBCASE("jump held through it does not jump; release and press again does") {
+        sim.resyncInput();
+        for (int i = 0; i < 10; ++i) REQUIRE_FALSE(has(tick(sim, JUMP), SimEventType::Jumped));
+        CHECK(sim.player().grounded);
+        tick(sim, IDLE);
+        CHECK(count(tick(sim, JUMP), SimEventType::Jumped) == 1);
+    }
+    SUBCASE("ability key held through it does not start the ability") {
+        sim.switchCharacter();
+        tick(sim, JUMP);
+        REQUIRE_FALSE(sim.player().grounded);
+        sim.resyncInput();
+        CHECK_FALSE(has(tick(sim, InputState{false, false, true, true}), SimEventType::HoverStarted));
+        CHECK(sim.abilityState() == AbilityState::Ready);
+        tick(sim, JUMP);
+        CHECK(has(tick(sim, InputState{false, false, true, true}), SimEventType::HoverStarted));
+    }
+    SUBCASE("letting go of a jump right after it does not cut the rise") {
+        tick(sim, JUMP);
+        const float vy = sim.player().velocity.y;
+        REQUIRE(vy > 0.0f);
+        sim.resyncInput();
+        tick(sim, IDLE);
+        CHECK(sim.player().velocity.y > vy * Physics::JUMP_CUT_MULTIPLIER + 0.5f);
+    }
+    SUBCASE("a held direction still steers on the first tick") {
+        sim.resyncInput();
+        tick(sim, RIGHT);
+        CHECK(sim.player().velocity.x > 0.0f);
+    }
+}
+
 TEST_CASE("jump pressed just before landing fires on the first grounded tick") {
     const LevelSpec level = floorLevel({0.0f, 2.0f});
     const int landingTick = ticksUntilLanding(load(level));  // the simulation is deterministic

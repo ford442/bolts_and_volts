@@ -3,6 +3,13 @@
 
 // Deterministic platformer core: player body, platforms (solid, one-way, moving), goals, checkpoints, hazards, payload,
 // terminals, launchers, character + ability, camera follow. No emscripten, no RNG, no JSON. Game (cpp/src/Game.cpp) adapts it to embind; tests/native drive it directly.
+//
+// One class, implemented across files by concern (the tick order lives in Simulation.cpp, update()):
+//   Simulation.cpp  level load, input, the tick, abilities, ground state, respawn, animation, camera
+//   Collision.cpp   the player's vertical and horizontal moves and the platform resolve (broadphase walk)
+//   Movers.cpp      moving platforms: built at load, moved, carrying a rider or pushing the player
+//   Triggers.cpp    once-per-entry triggers (checkpoints, launchers), goals, the kill plane
+//   Courier.cpp     hazards, the payload and terminals
 
 #include <optional>
 #include <vector>
@@ -10,6 +17,7 @@
 #include "../Types.hpp"
 #include "PlatformGrid.hpp"
 #include "SimEvent.hpp"
+#include "TriggerContacts.hpp"
 
 struct LevelBounds { Vec2 min; Vec2 max; };
 
@@ -86,6 +94,11 @@ public:
     // Emits nothing. Returns false and changes nothing when `index` is not a checkpoint of the loaded level.
     bool restoreCheckpoint(int index);
 
+    // Forget which keys the last handleInput() saw: the next call records the held keys without treating them as a
+    // press or a release (a jump or ability key still held from before is not a new press). Game calls it on a level
+    // load. loadLevel() itself leaves the latches alone.
+    void resyncInput();
+
     // Move the events produced since the last drain into `out` (cleared first). Game drains after every call.
     void drainEvents(std::vector<SimEvent>& out);
 
@@ -121,12 +134,14 @@ private:
     void applyGravity(float dt);
     void moveVertical(float dt);
     bool resolveVertical(float previousBottom, bool includeMovers);
+    bool resolveHorizontal(bool includeMovers);
     bool pushOutVertical(int index, const Platform& platform, float previousBottom);
     bool pushOutHorizontal(const Platform& platform);
     int verticalSubsteps(float move) const;
     int carrySubsteps(const Vec2& move) const;
     void moveHorizontal(float dt);
     template <typename Push> bool resolvePlatforms(bool includeMovers, Push push);
+    void buildMovers();
     void moveMovers(float dt);
     void carryRider(const Vec2& step, bool& blockedX, bool& blockedY);
     bool hasStaticFooting();
@@ -148,7 +163,9 @@ private:
     bool touchingHazard() const;
     bool fellOutOfLevel() const;
     void respawn();
+    void resetCourier(const LevelSpec& level);
     void updatePayload();
+    bool touches(const Vec2& position, const Vec2& size) const;  // strict overlap with the player: the trigger test
 
     PlayerBody player_;
     Vec2 camera_{0.0f, 0.0f};
@@ -169,7 +186,7 @@ private:
     std::vector<Platform> goals_;
     std::vector<bool> goalReached_;
     std::vector<Platform> checkpoints_;
-    std::vector<bool> checkpointInside_;  // the player overlapped it on the last check: it fires again only after a gap
+    TriggerContacts checkpointContacts_;
     int activeCheckpoint_ = -1;
     float minPlatformHalfHeight_ = 0.0f;
     float minPlatformHalfWidth_ = 0.0f;
@@ -177,7 +194,7 @@ private:
     std::optional<Payload> payload_;
     std::vector<Terminal> terminals_;
     std::vector<Launcher> launchers_;
-    std::vector<bool> launcherInside_;  // like checkpointInside_: fires again only after the player has left
+    TriggerContacts launcherContacts_;
     Vec2 respawnPoint_{0.0f, 0.0f};  // the level spawn (or where the player stood when a spawn-less level loaded), then the latest checkpoint
 
     AnimationState animation_{PlayerState::Idle, 0, false};
@@ -195,6 +212,7 @@ private:
     float abilityActiveTimer_ = 0.0f;
     float abilityCooldownTimer_ = 0.0f;
     bool abilityKeyHeld_ = false;
+    bool inputResync_ = false;  // set by resyncInput(): the next handleInput() only records the held keys
 
     std::vector<SimEvent> events_;
 };

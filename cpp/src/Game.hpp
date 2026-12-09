@@ -25,9 +25,6 @@ public:
     void setCheckpointCallback(emscripten::val callback);
     // Re-apply a saved checkpoint after loadLevel (which always resets to the spawn). False: no such checkpoint.
     bool restoreCheckpoint(int index);
-    Vec2 getPlayerPosition() const;
-    Vec2 getPlayerSize() const;
-    Vec2 getCameraPosition() const;
     std::string getLevelName() const;
     std::string getLevelDescription() const;
 
@@ -36,14 +33,9 @@ public:
     int captureFrame();
     uintptr_t framePtr() const;
 
-    // === Two-character (Bolts & Volts) API ===
-    float getMoveSpeed() const;
-    float getJumpStrength() const;
+    // Bolts <-> Volts (the C hotkey). The ability itself is the abilityKey of handleInput; character, ability state and
+    // cooldown reach JS in the snapshot.
     void switchCharacter();
-    int getCurrentCharacter() const; // 0 = Bolts, 1 = Volts
-    void useAbility();              // Activate character-specific ability
-    int getAbilityState() const;    // 0 = Ready, 1 = Active, 2 = Cooldown
-    float getAbilityCooldownPercent() const; // 0.0 to 1.0
 
 private:
     void dispatchEvents();
