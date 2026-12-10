@@ -233,7 +233,7 @@ export class ReplayRecorder {
 
 const BASE64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 
-const toBase64Url = (bytes: Uint8Array): string => {
+export const toBase64Url = (bytes: Uint8Array): string => {
   let out = '';
   for (let i = 0; i < bytes.length; i += 3) {
     const b0 = bytes[i];
@@ -247,7 +247,7 @@ const toBase64Url = (bytes: Uint8Array): string => {
 };
 
 /** Null for anything that is not canonical unpadded base64url (a stray character, an impossible length). */
-const fromBase64Url = (text: string): Uint8Array | null => {
+export const fromBase64Url = (text: string): Uint8Array | null => {
   if (text.length % 4 === 1) return null;
   const out = new Uint8Array(Math.floor((text.length * 3) / 4));
   let pos = 0;

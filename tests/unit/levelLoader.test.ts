@@ -156,4 +156,23 @@ describe('createLevelLoader', () => {
     expect(rig.loaded.map((l) => l.name)).toEqual(['A']);
     expect(rig.metadata.map((m) => m.name)).toEqual(['A']);
   });
+  it('loads a level object without fetching (a playtest, a shared link), and it wins over a slower file load', async () => {
+    const rig = setup({}, { ...emptyProgress(), checkpoints: { draft: 0 } });
+    rig.deps.levels = () => [{ id: 'slow', file: 'slow-2.json' }];
+    const fetchSpy = vi.spyOn(rig.deps, 'fetch');
+    const { load, loadData } = createLevelLoader(rig.deps);
+    const slow = load('slow');
+    await Promise.resolve();
+    expect(await loadData(levelJson('Draft'), { id: 'draft', file: 'editor draft', name: 'Draft' })).toBe(true);
+    expect(fetchSpy).toHaveBeenCalledTimes(1); // only the slow file
+    expect(rig.loaded.map((l) => l.name)).toEqual(['Draft']);
+    expect(rig.assets.platforms).toBe(rig.loaded[0].platforms);
+    // Always from the spawn: no saved checkpoint is restored.
+    expect(rig.restored).toEqual([]);
+    expect(rig.started).toEqual([{ levelId: 'draft', level: rig.loaded[0], checkpoint: null }]);
+    expect(rig.metadata.at(-1)).toMatchObject({ id: 'draft', name: 'Draft', author: 'File Author' });
+    rig.pending.get('slow-2.json')!.resolve({ ok: true, status: 200, json: () => Promise.resolve(levelJson('Late')) });
+    expect(await slow).toBe(false);
+    expect(rig.loaded.map((l) => l.name)).toEqual(['Draft']);
+  });
 });

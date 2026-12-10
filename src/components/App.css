@@ -57,3 +57,18 @@
     aspect-ratio: auto;
   }
 }
+
+/* The level editor (`?edit`) takes the whole window: its panels sit over the canvas edges. */
+.app--editor {
+  padding: 0;
+  gap: 0;
+}
+.app--editor .app__title,
+.app--editor .app__footer {
+  display: none;
+}
+.app--editor .app__stage {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+}

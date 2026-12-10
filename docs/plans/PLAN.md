@@ -13,6 +13,8 @@
 - ~~Expand level schema documentation (camera, backgroundLayers, decor, manifest).~~ Done: see the [level format reference](../architecture/level-format.md).
 - ~~Add validation helpers for level JSON and clearer runtime warnings.~~ Done: `src/lib/levelValidator.ts` reports issues at load; `tests/unit/levelValidator.test.ts` covers shipped levels and diagnostics.
 - Add optional per-level viewport settings and camera presets.
+- ~~In-app level editor.~~ Done: `?edit` places, drags and resizes every entity on the live canvas with grid snap, an inspector, undo/redo, playtest in place, launcher arcs from the real simulation, file save/download, autosave and `#level=` share links ([level editor](../architecture/level-editor.md)).
+- Tile maps: an optional tile layer imported from LDtk (or Tiled), merged into rectangles for collision at load and drawn from one atlas through the sprite batch, static geometry in its own GPU buffer. Not started.
 
 ## 2) Multiple Levels & Flow
 

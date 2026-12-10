@@ -1,6 +1,7 @@
-import { useEffect, useRef } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { dispatchHotkey, type HotkeyActions } from '../game/hotkeys';
-import { resolveNextLevel } from '../game/session';
+import { resolveNextLevel, type NextLevel } from '../game/session';
+import { readEditRequest } from '../lib/editMode';
 import AuthoringReadout from './overlays/AuthoringReadout';
 import BootOverlay from './overlays/BootOverlay';
 import ControlsPanel from './overlays/ControlsPanel';
@@ -16,6 +17,9 @@ import { useAuthoringTools } from './useAuthoringTools';
 import { useGameRuntime } from './useGameRuntime';
 import './GameCanvas.css';
 
+// The level editor (`?edit`): its own chunk, fetched only when asked for.
+const LevelEditor = lazy(() => import('../editor/LevelEditor'));
+
 /**
  * React shell around the game: the canvas and its overlays. The game itself (module, renderer, level loading, loop)
  * is `useGameRuntime`; the game's keys (move, jump, ability, switch dog, restart, pause) are actions fed by the keyboard,
@@ -28,13 +32,16 @@ const GameCanvas = () => {
   const abilityHudRef = useRef<HTMLDivElement>(null);
   const cullReadoutRef = useRef<HTMLDivElement>(null);
   const authoring = useAuthoringTools();
+  const [editRequest] = useState(() => readEditRequest(window.location.search));
   const { state, controls, actions } = useGameRuntime({
     canvasRef,
     abilityHudRef,
     cullReadoutRef,
     authoringOverlay: authoring.actions.overlay,
     cullDebug: authoring.actions.cullDebug,
+    editMode: editRequest.edit,
   });
+  const editing = editRequest.edit;
 
   // The fixed one-shot hotkeys. The game's own keys are actions (see the runtime), not in this table.
   useEffect(() => {
@@ -49,7 +56,8 @@ const GameCanvas = () => {
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       controls.resumeAudio();
-      dispatchHotkey(e, hotkeyActions);
+      // The editor has keys of its own (and level switching would leave it).
+      if (!editing) dispatchHotkey(e, hotkeyActions);
     };
     // Browsers start audio on a user gesture: a key, a click or a finger (the touch buttons also call this).
     const handlePointerDown = () => controls.resumeAudio();
@@ -59,15 +67,23 @@ const GameCanvas = () => {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('pointerdown', handlePointerDown);
     };
-  }, [controls, authoring.actions]);
+  }, [controls, authoring.actions, editing]);
 
   // Keyboard play happens on the canvas: after a click on any other control (dropdown, slider, buttons) focus goes back
   // there, so a later arrow key or Space is not also handled by that control. (KeyboardInput additionally cancels the
   // browser's default action for the game keys, whatever has focus.)
   const focusCanvas = () => canvasRef.current?.focus({ preventScroll: true });
 
+  // A level from a link is not on the route: Next leads to the start of the campaign.
+  const route: NextLevel = state.customLevel && state.levels[0]
+    ? { kind: 'next', level: state.levels[0] }
+    : resolveNextLevel(state.levels, state.currentLevelId);
+  // The game's Edit link opens the level being played (a shared one through its link).
+  const editHref = state.customLevel ? `?edit${window.location.hash}` : `?edit=${encodeURIComponent(state.currentLevelId)}`;
+  const rootClass = ['game-root', editing && 'game-root--editor', state.editorMode === 'edit' && 'game-root--editing'].filter(Boolean).join(' ');
+
   return (
-    <div className="game-root">
+    <div className={rootClass}>
       <canvas
         ref={canvasRef}
         tabIndex={-1}
@@ -86,11 +102,19 @@ const GameCanvas = () => {
         onResetProgress={() => { controls.resetProgress(); focusCanvas(); }}
         audioStatus={state.audioStatus}
         onOpenSettings={controls.openSettings}
+        customLevel={state.customLevel}
+        editHref={editHref}
       />
       <LevelInfoPanel metadata={state.metadata} abilityHudRef={abilityHudRef} />
       {authoring.cullDebug && <CullReadout textRef={cullReadoutRef} />}
       {authoring.state.hud && <AuthoringReadout textRef={authoring.readoutRef} note={authoring.copyNote} />}
-      {import.meta.env.DEV && state.issues && <LevelIssuesBanner issues={state.issues} />}
+      {import.meta.env.DEV && state.issues && !editing && <LevelIssuesBanner issues={state.issues} />}
+      {state.notice && (
+        <div className="game-panel game-notice" role="alert" data-testid="game-notice">
+          {state.notice}
+          <button type="button" className="game-control" onClick={controls.dismissNotice}>OK</button>
+        </div>
+      )}
       <div className="game-panel game-level-id">
         level: {state.metadata.id} ({state.currentLevelId})
       </div>
@@ -103,11 +127,21 @@ const GameCanvas = () => {
       {state.phase === 'complete' && (
         <LevelCompleteOverlay
           // Where Next leads, and nowhere past the last level (no wrap-around).
-          route={resolveNextLevel(state.levels, state.currentLevelId)}
+          route={route}
           completed={state.completedRun}
           onReload={controls.restart}
           onNext={(levelId) => controls.loadLevel(levelId)}
         />
+      )}
+      {state.editorHost && state.editorMode && (
+        <Suspense fallback={null}>
+          <LevelEditor
+            host={state.editorHost}
+            mode={state.editorMode}
+            requestedLevelId={editRequest.edit ? editRequest.levelId : null}
+            currentLevelId={state.currentLevelId}
+          />
+        </Suspense>
       )}
       {state.settingsOpen && (
         <SettingsOverlay
