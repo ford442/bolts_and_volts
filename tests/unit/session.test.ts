@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeLevelManifest } from '../../src/lib/levelManifest';
 import {
+  LEGACY_PROGRESS_KEY_V1,
   PROGRESS_KEY,
+  bestOf,
   browserStorage,
   clearProgress,
   completedCount,
   createLoadSequence,
   createPauseControl,
   emptyProgress,
+  formatMissionTime,
   loadProgress,
   parseProgress,
   saveProgress,
@@ -63,7 +66,7 @@ describe('progress storage', () => {
     const storage = memoryStorage();
     const progress = withCheckpoint(withCompleted(emptyProgress(), 'a'), 'b', 2);
     expect(saveProgress(storage, progress)).toBe(true);
-    expect(loadProgress(storage)).toEqual({ completed: ['a'], checkpoints: { b: 2 } });
+    expect(loadProgress(storage)).toEqual({ completed: ['a'], checkpoints: { b: 2 }, bests: {} });
   });
 
   it('uses a namespaced key', () => {
@@ -85,8 +88,40 @@ describe('progress storage', () => {
     const raw = JSON.stringify({
       completed: ['a', 7, '', null, 'a', 'b'],
       checkpoints: { a: 1, b: -1, c: 1.5, d: '2', e: 0 },
+      bests: {
+        a: { ticks: 600, respawns: 1, collected: 2, collectibles: 3, extra: true },
+        b: { ticks: -1, respawns: 0, collected: 0, collectibles: 0 },
+        c: { ticks: 60, respawns: 0, collected: 0 },
+        d: 'fast',
+      },
     });
-    expect(parseProgress(raw)).toEqual({ completed: ['a', 'b'], checkpoints: { a: 1, e: 0 } });
+    expect(parseProgress(raw)).toEqual({
+      completed: ['a', 'b'],
+      checkpoints: { a: 1, e: 0 },
+      bests: { a: { ticks: 600, respawns: 1, collected: 2, collectibles: 3 } },
+    });
+  });
+
+  it('migrates a v1 value to the v2 key once, with no bests, and removes the old key', () => {
+    const storage = memoryStorage();
+    storage.data.set(LEGACY_PROGRESS_KEY_V1, JSON.stringify({ completed: ['a'], checkpoints: { b: 1 } }));
+    expect(loadProgress(storage)).toEqual({ completed: ['a'], checkpoints: { b: 1 }, bests: {} });
+    expect([...storage.data.keys()]).toEqual([PROGRESS_KEY]);
+    expect(parseProgress(storage.data.get(PROGRESS_KEY) ?? null)).toEqual({ completed: ['a'], checkpoints: { b: 1 }, bests: {} });
+    // A v2 value wins over a stray v1 one, which is left alone.
+    storage.data.set(LEGACY_PROGRESS_KEY_V1, JSON.stringify({ completed: ['z'], checkpoints: {} }));
+    expect(loadProgress(storage).completed).toEqual(['a']);
+  });
+
+  it('keeps the v1 key when the migrated value cannot be written', () => {
+    const data = new Map([[LEGACY_PROGRESS_KEY_V1, JSON.stringify({ completed: ['a'], checkpoints: {} })]]);
+    const readOnly: ProgressStorage = {
+      getItem: (key) => data.get(key) ?? null,
+      setItem: () => { throw new Error('quota'); },
+      removeItem: (key) => { data.delete(key); },
+    };
+    expect(loadProgress(readOnly).completed).toEqual(['a']);
+    expect(data.has(LEGACY_PROGRESS_KEY_V1)).toBe(true);
   });
 
   it('survives a storage that throws (blocked site data, full quota)', () => {
@@ -101,9 +136,10 @@ describe('progress storage', () => {
     expect(saveProgress(null, emptyProgress())).toBe(false);
   });
 
-  it('clearProgress removes the key', () => {
+  it('clearProgress removes the key, and a v1 key too', () => {
     const storage = memoryStorage();
     saveProgress(storage, withCompleted(emptyProgress(), 'a'));
+    storage.data.set(LEGACY_PROGRESS_KEY_V1, '{}');
     clearProgress(storage);
     expect(storage.data.size).toBe(0);
     expect(loadProgress(storage)).toEqual(emptyProgress());
@@ -120,8 +156,26 @@ describe('progress updates', () => {
     let progress = withCheckpoint(emptyProgress(), 'a', 1);
     progress = withCheckpoint(progress, 'b', 0);
     const done = withCompleted(withCompleted(progress, 'a'), 'a');
-    expect(done).toEqual({ completed: ['a'], checkpoints: { b: 0 } });
+    expect(done).toEqual({ completed: ['a'], checkpoints: { b: 0 }, bests: {} });
     expect(progress.checkpoints).toEqual({ a: 1, b: 0 });  // the input is not changed
+  });
+
+  it('a finished run is merged into the best, each field on its own', () => {
+    const first = { ticks: 900, respawns: 0, collected: 1, collectibles: 3 };
+    let progress = withCompleted(emptyProgress(), 'a', first);
+    expect(progress.bests).toEqual({ a: first });
+    progress = withCompleted(progress, 'a', { ticks: 600, respawns: 4, collected: 3, collectibles: 3 });
+    expect(progress.bests.a).toEqual({ ticks: 600, respawns: 0, collected: 3, collectibles: 3 });
+    expect(withCompleted(progress, 'a').bests).toBe(progress.bests); // no run: bests kept as they are
+    expect(withCheckpoint(progress, 'b', 0).bests).toEqual(progress.bests);
+    expect(bestOf(undefined, first)).toEqual(first);
+    expect(bestOf(first, first)).not.toBe(first);
+  });
+
+  it('formats mission time as m:ss.cc', () => {
+    expect(formatMissionTime(0)).toBe('0:00.00');
+    expect(formatMissionTime(61)).toBe('0:01.02');
+    expect(formatMissionTime(60 * 75 + 30)).toBe('1:15.50');
   });
 
   it('a checkpoint replaces the previous one for its level, and undefined forgets it', () => {
@@ -142,7 +196,7 @@ describe('where to start', () => {
   });
 
   it('starts at the first entry when everything is finished', () => {
-    const all = ['a', 'b', 'c'].reduce(withCompleted, emptyProgress());
+    const all = ['a', 'b', 'c'].reduce((progress, id) => withCompleted(progress, id), emptyProgress());
     expect(startingLevel(levels, all)?.id).toBe('a');
   });
 

@@ -1,16 +1,20 @@
 #ifndef SIMULATION_HPP
 #define SIMULATION_HPP
 
-// Deterministic platformer core: player body, platforms (solid, one-way, moving), goals, checkpoints, hazards, payload,
-// terminals, launchers, character + ability, camera follow. No emscripten, no RNG, no JSON. Game (cpp/src/Game.cpp) adapts it to embind; tests/native drive it directly.
+// Deterministic platformer core: one or two dogs, platforms (solid, one-way, moving, breakable), doors, crates, goals,
+// checkpoints, hazards, payload, terminals, plates, launchers, space cats, collectibles, dialogue boxes, character +
+// ability, camera follow, mission counters. No emscripten, no RNG, no JSON. Game (cpp/src/Game.cpp) adapts it to
+// embind; tests/native drive it directly.
 //
 // One class, implemented across files by concern (the tick order lives in Simulation.cpp, update()):
 //   Simulation.cpp  level load, input, the tick, abilities, ground state, respawn, animation, camera
-//   Collision.cpp   the player's vertical and horizontal moves and the platform resolve (broadphase walk)
-//   Movers.cpp      moving platforms: built at load, moved, carrying a rider or pushing the player
-//   Triggers.cpp    once-per-entry triggers (checkpoints, launchers), goals, the kill plane
-//   Courier.cpp     hazards, the payload and terminals
+//   Collision.cpp   a dog's vertical and horizontal moves, the platform resolve (broadphase walk), breaking
+//   Movers.cpp      moving platforms and falling crates: carrying a rider or pushing a dog they run into
+//   Triggers.cpp    once-per-entry triggers (checkpoints, launchers, dialogue), collectibles, goals, the kill plane
+//   Courier.cpp     hazards, the payload, terminals, plates and doors (the signals)
+//   Cats.cpp        space cats
 
+#include <cstddef>
 #include <optional>
 #include <vector>
 
@@ -45,6 +49,36 @@ struct LevelSpec {
     std::optional<Payload> payload;     // present: goals only complete while it is carried
     std::vector<Terminal> terminals;
     std::vector<Launcher> launchers;
+    // Present: a second dog starts here. The spawn dog is Bolts, this one Volts, and C swaps control between them.
+    std::optional<Vec2> partner;
+    std::vector<Door> doors;            // solid; ids are shared with hazards (one namespace for targets)
+    std::vector<Crate> crates;
+    std::vector<Plate> plates;
+    std::vector<Cat> cats;              // runtime fields are reset by loadLevel
+    std::vector<Collectible> collectibles;
+    std::vector<Platform> dialogue;     // trigger boxes; the lines themselves stay on the TypeScript side
+};
+
+// What a run of a level came to: ticks (1/60 s each) since loadLevel, respawns, collectibles. Frozen when a goal is
+// reached.
+struct MissionResults {
+    int ticks = 0;
+    int respawns = 0;
+    int collected = 0;
+    int collectibles = 0;
+};
+
+// A crate's runtime state. Its live box is platforms()[platform]; broken when disabledPlatforms()[platform].
+struct CrateBody {
+    int platform;
+    float velocityY = 0.0f;
+};
+
+// What a plate or terminal's `target` id resolved to at load.
+struct SignalTarget {
+    enum class Kind { None, Door, Hazard };
+    Kind kind = Kind::None;
+    std::size_t index = 0;
 };
 
 // Runtime state of a platform with a usable patrol (built by loadLevel). Its live box is platforms()[platform].
@@ -65,6 +99,36 @@ struct PlayerBody {
     bool grounded = false;  // the last update's vertical move ended resting on a platform top
 };
 
+// One dog: its body and everything the rules keep per body. A level has one (C switches its character) or, with a
+// partner spawn, two (C swaps which one the keys drive; the other gets no input and stays where it is, physics on).
+struct Dog {
+    PlayerBody body;
+    CharacterType character = CharacterType::Bolts;
+    AbilityState abilityState = AbilityState::Ready;
+    float abilityActiveTimer = 0.0f;
+    float abilityCooldownTimer = 0.0f;
+
+    float targetVelocityX = 0.0f;  // set by handleInput for the driven dog; always 0 for the idle one
+    float coyoteTimer = 0.0f;
+    float jumpBufferTimer = 0.0f;
+    bool jumpBuffered = false;  // pressed within the last JUMP_BUFFER_TIME and not yet used
+    bool jumpCutArmed = false;  // a jump is rising: releasing the key cuts it. A launch disarms it.
+
+    int groundPlatform = -1;  // platform the last vertical resolve landed on, or -1
+    // A mover that ended its move still overlapping this dog (it pushed them into something static, or a blocked
+    // rider): ignored by this dog's own resolves until the overlap ends, so a squeeze never pops them across a
+    // platform. Indexed like the platforms.
+    std::vector<bool> moverGhost;
+    TriggerContacts checkpointContacts;
+    TriggerContacts launcherContacts;
+    // The level spawn (or the partner spawn, or where the dog stood when a spawn-less level loaded), then the latest
+    // checkpoint.
+    Vec2 respawnPoint{0.0f, 0.0f};
+
+    AnimationState animation{PlayerState::Idle, 0, false};
+    float animationTimer = 0.0f;
+};
+
 class Simulation {
 public:
     // Longest step update() will take; the game always passes exactly 1/60 s.
@@ -73,20 +137,29 @@ public:
     void loadLevel(const LevelSpec& level);
 
     // Latch the held keys for the next update(): horizontal target and facing, jump press (buffered) and release
-    // (jump cut), ability press (immediately: uses a terminal if Volts overlaps an unused one, else useAbility).
+    // (jump cut), ability press (immediately: uses a terminal if Volts overlaps an unused one, else useAbility). They
+    // drive the active dog only.
     void handleInput(const InputState& input);
 
-    // One fixed tick. Order: buffered/coyote jump, horizontal acceleration, ability and buffer timers, gravity,
-    // vertical move + resolve (sets grounded and the platform stood on, subdivided for fast moves), horizontal move +
-    // resolve, moving platforms (each moves along its patrol and carries a rider standing on it, or pushes the player
-    // it runs into; substepped), launcher overlap (replaces the velocity), landing and coyote bookkeeping, hazard
-    // patrol + hazard overlap and the kill plane (respawn), checkpoints, payload pickup/carry, animation, camera, goals.
+    // One fixed tick. Order:
+    //   each dog: buffered/coyote jump, horizontal acceleration, ability and buffer timers, gravity, vertical move +
+    //     resolve (sets grounded and the platform stood on, subdivided for fast moves; a pound breaks breakables on
+    //     the way down), horizontal move + resolve;
+    //   moving platforms (each moves along its patrol and carries a dog standing on it, or pushes a dog it runs into;
+    //     substepped), then falling crates (the same carry/push);
+    //   each dog: launcher overlap (replaces the velocity), landing and coyote bookkeeping (a pound landing stuns
+    //     cats next to it);
+    //   hazard patrol, cats (patrol, notice, pounce, recover, stun timer);
+    //   each dog: a pound stuns the cats it touches; hazard or awake-cat overlap, else the kill plane (respawn);
+    //     checkpoints, collectibles, dialogue (active dog only), payload pickup/carry;
+    //   plates, then doors and hazards from their sources; each dog's animation; camera; goals; mission counters.
     // Launchers run after collision so a pad fires from a resolved position, and before hazards so a pad and a
     // hazard in the same box have a defined winner: the launch happens, then the hazard still respawns the player
-    // if they still overlap.
+    // if they still overlap. Per-dog steps run for dog 0, then dog 1.
     void update(float deltaTime);
 
     void useAbility();
+    // One dog: Bolts <-> Volts. Two dogs: the keys move to the other dog (the one left behind keeps its place).
     void switchCharacter();
 
     // Make checkpoint `index` the respawn point and put the player on it, at rest, with the camera snapped there. For
@@ -102,12 +175,26 @@ public:
     // Move the events produced since the last drain into `out` (cleared first). Game drains after every call.
     void drainEvents(std::vector<SimEvent>& out);
 
-    const PlayerBody& player() const { return player_; }
+    // The active dog (the one the keys drive) and its state.
+    const PlayerBody& player() const { return activeDog().body; }
+    const AnimationState& animation() const { return activeDog().animation; }
+    int groundPlatform() const { return activeDog().groundPlatform; }
+    const Vec2& respawnPoint() const { return activeDog().respawnPoint; }
+    float coyoteTimer() const { return activeDog().coyoteTimer; }
+    CharacterType character() const { return activeDog().character; }
+    AbilityState abilityState() const { return activeDog().abilityState; }
+    float abilityCooldownPercent() const { return cooldownPercent(activeDog()); }
+    float moveSpeed() const { return moveSpeed(activeDog()); }
+    float jumpStrength() const { return jumpStrength(activeDog()); }
+    static float cooldownPercent(const Dog& dog);  // 0..1 while cooling down, 1 while active, 0 when ready
+
+    const std::vector<Dog>& dogs() const { return dogs_; }  // one, or two with a partner
+    std::size_t activeIndex() const { return active_; }
+    const Dog& activeDog() const { return dogs_[active_]; }
+
     const Vec2& camera() const { return camera_; }
-    const AnimationState& animation() const { return animation_; }
     const std::vector<Platform>& platforms() const { return platforms_; }  // movers at their current position
     const std::vector<Mover>& movers() const { return movers_; }            // ascending platform index
-    int groundPlatform() const { return groundPlatform_; }  // platform the last vertical resolve landed on, or -1
     const PlatformGrid& platformGrid() const { return platformGrid_; }
     const std::vector<Platform>& goals() const { return goals_; }
     const std::vector<Platform>& checkpoints() const { return checkpoints_; }
@@ -116,58 +203,86 @@ public:
     const std::optional<Payload>& payload() const { return payload_; }
     const std::vector<Terminal>& terminals() const { return terminals_; }
     const std::vector<Launcher>& launchers() const { return launchers_; }
-    const Vec2& respawnPoint() const { return respawnPoint_; }
     std::optional<float> killY() const { return killY_; }  // the kill plane in force (explicit or derived), if any
-    float coyoteTimer() const { return coyoteTimer_; }
-    CharacterType character() const { return character_; }
-    AbilityState abilityState() const { return abilityState_; }
-    float abilityCooldownPercent() const;  // 0..1 while cooling down, 1 while active, 0 when ready
-    float moveSpeed() const;
-    float jumpStrength() const;
+    // Indexed like platforms(): a broken breakable or crate, or an open door. Resolves skip these.
+    const std::vector<bool>& disabledPlatforms() const { return platformOff_; }
+    std::size_t levelPlatformCount() const { return levelPlatformCount_; }  // platforms() past this: doors, then crates
+    const std::vector<Door>& doors() const { return doors_; }  // door k is platforms()[levelPlatformCount() + k]
+    const std::vector<CrateBody>& crates() const { return crates_; }
+    const std::vector<Plate>& plates() const { return plates_; }
+    const std::vector<Cat>& cats() const { return cats_; }
+    const std::vector<Collectible>& collectibles() const { return collectibles_; }
+    const std::vector<Platform>& dialogue() const { return dialogue_; }
+    const MissionResults& results() const { return results_; }
+    bool completed() const { return completed_; }  // a goal was reached since loadLevel
 
 private:
-    void emit(SimEventType type, int index = -1);
-    bool tryBufferedJump();
-    void applyHorizontalAcceleration(float dt);
-    void updateAbilityTimers(float dt);
-    void decayJumpBuffer(float dt);
-    void applyGravity(float dt);
-    void moveVertical(float dt);
-    bool resolveVertical(float previousBottom, bool includeMovers);
-    bool resolveHorizontal(bool includeMovers);
-    bool pushOutVertical(int index, const Platform& platform, float previousBottom);
-    bool pushOutHorizontal(const Platform& platform);
-    int verticalSubsteps(float move) const;
+    Dog& driven() { return dogs_[active_]; }
+    static float moveSpeed(const Dog& dog);
+    static float jumpStrength(const Dog& dog);
+    void emit(const Dog& dog, SimEventType type, int index = -1);
+    void useAbility(Dog& dog);
+    void resetMotion(Dog& dog);
+    bool tryBufferedJump(Dog& dog);
+    void applyHorizontalAcceleration(Dog& dog, float dt);
+    void updateAbilityTimers(Dog& dog, float dt);
+    void decayJumpBuffer(Dog& dog, float dt);
+    void applyGravity(Dog& dog, float dt);
+    void moveVertical(Dog& dog, float dt);
+    bool resolveVertical(Dog& dog, float previousBottom, bool includeMovers);
+    bool resolveHorizontal(Dog& dog, bool includeMovers);
+    bool pushOutVertical(Dog& dog, int index, const Platform& platform, float previousBottom);
+    static bool pounding(const Dog& dog);
+    void breakPlatform(const Dog& dog, int index);
+    bool pushOutHorizontal(Dog& dog, const Platform& platform);
+    int verticalSubsteps(const Dog& dog, float move) const;
     int carrySubsteps(const Vec2& move) const;
-    void moveHorizontal(float dt);
-    template <typename Push> bool resolvePlatforms(bool includeMovers, Push push);
+    void moveHorizontal(Dog& dog, float dt);
+    template <typename Push> bool resolvePlatforms(Dog& dog, bool includeMovers, Push push);
     void buildMovers();
     void moveMovers(float dt);
-    void carryRider(const Vec2& step, bool& blockedX, bool& blockedY);
-    bool hasStaticFooting();
-    void pushPlayer(int index, const Vec2& previousPosition, const Vec2& step);
-    bool overlapsPlatform(const Platform& platform) const;
-    void updateLaunchers();
-    void syncTriggerContact();
-    void clearContacts();
-    void updateGroundState(bool wasGrounded, float dt);
-    void updateAnimation(float dt);
+    void slidePlatform(std::size_t index, const Vec2& end);
+    void moveCrates(float dt);
+    void carryRider(Dog& dog, const Vec2& step, bool& blockedX, bool& blockedY);
+    bool hasStaticFooting(const Dog& dog);
+    void pushPlayer(Dog& dog, int index, const Vec2& previousPosition, const Vec2& step);
+    bool overlapsPlatform(const Dog& dog, const Platform& platform) const;
+    void updateLaunchers(Dog& dog);
+    void syncTriggerContact(Dog& dog);
+    void clearContacts(Dog& dog);
+    void updateGroundState(Dog& dog, bool wasGrounded, float dt);
+    void updateAnimation(Dog& dog, float dt);
     void updateCamera(float dt);
     void clampCamera();
     void checkGoals();
-    void updateCheckpoints();
+    void updateCheckpoints(Dog& dog);
+    void updateCollectibles(Dog& dog);
+    void updateDialogue(Dog& dog);
     void snapCamera();
-    void startCooldown();
-    bool tryUseTerminal();
+    void startCooldown(Dog& dog);
+    bool tryUseTerminal(Dog& dog);
     void moveHazards(float dt);
-    bool touchingHazard() const;
-    bool fellOutOfLevel() const;
-    void respawn();
+    bool touchingHazard(const Dog& dog) const;
+    bool fellOutOfLevel(const Dog& dog) const;
+    void respawn(Dog& dog);
     void resetCourier(const LevelSpec& level);
-    void updatePayload();
-    bool touches(const Vec2& position, const Vec2& size) const;  // strict overlap with the player: the trigger test
+    void resetSignals(const LevelSpec& level);
+    void updatePayload(Dog& dog);
+    void updatePlates();
+    void refreshSignals();
+    bool doorOccupied(std::size_t door) const;
+    void resetCats(const LevelSpec& level);
+    void updateCats(float dt);
+    bool catSees(const Cat& cat, const Dog& dog) const;
+    void stunCat(const Dog& dog, std::size_t index);
+    void stunCatsNear(const Dog& dog);
+    void stunTouchedCats(const Dog& dog);
+    bool touchingCat(const Dog& dog) const;
+    static bool touches(const Dog& dog, const Vec2& position, const Vec2& size);  // strict overlap: the trigger test
 
-    PlayerBody player_;
+    std::vector<Dog> dogs_ = std::vector<Dog>(1);
+    std::size_t active_ = 0;
+
     Vec2 camera_{0.0f, 0.0f};
     CameraTuning cameraTuning_;
     std::optional<LevelBounds> bounds_;
@@ -177,16 +292,28 @@ private:
     PlatformGrid platformGrid_;       // broadphase over the static platforms_, built in loadLevel (movers left out)
     std::vector<int> candidates_;     // scratch for platformGrid_ queries
     std::vector<Mover> movers_;
-    std::vector<int> moverIndices_;   // movers_[i].platform, ascending: merged into every query that includes movers
-    // A mover that ended its move still overlapping the player (it pushed them into something static, or a blocked
-    // rider): ignored by the player's own resolves until the overlap ends, so a squeeze never pops them across a
-    // platform. Indexed like platforms_.
-    std::vector<bool> moverGhost_;
-    int groundPlatform_ = -1;
+    // Movers' and crates' platform indices, ascending: kept out of the grid and merged into every query that includes
+    // movers (a crate is a "mover" that only falls).
+    std::vector<int> moverIndices_;
+    std::vector<bool> platformOff_;   // broken breakables and crates, open doors: skipped by every resolve
+    std::size_t levelPlatformCount_ = 0;
+    std::vector<Door> doors_;
+    std::vector<CrateBody> crates_;
+    std::vector<Plate> plates_;
+    std::vector<SignalTarget> plateTargets_;     // index-aligned with plates_
+    std::vector<SignalTarget> terminalTargets_;  // index-aligned with terminals_
+    std::vector<char> doorActive_;               // scratch for refreshSignals
+    std::vector<char> hazardActive_;
+    std::vector<Cat> cats_;
+    std::vector<Collectible> collectibles_;
+    std::vector<Platform> dialogue_;
+    std::vector<bool> dialogueFired_;
+    MissionResults results_;
+    bool completed_ = false;
+    std::size_t payloadCarrier_ = 0;  // the dog carrying the payload (while it is carried)
     std::vector<Platform> goals_;
     std::vector<bool> goalReached_;
     std::vector<Platform> checkpoints_;
-    TriggerContacts checkpointContacts_;
     int activeCheckpoint_ = -1;
     float minPlatformHalfHeight_ = 0.0f;
     float minPlatformHalfWidth_ = 0.0f;
@@ -194,23 +321,9 @@ private:
     std::optional<Payload> payload_;
     std::vector<Terminal> terminals_;
     std::vector<Launcher> launchers_;
-    TriggerContacts launcherContacts_;
-    Vec2 respawnPoint_{0.0f, 0.0f};  // the level spawn (or where the player stood when a spawn-less level loaded), then the latest checkpoint
 
-    AnimationState animation_{PlayerState::Idle, 0, false};
-    float animationTimer_ = 0.0f;
-
-    float targetVelocityX_ = 0.0f;
-    float coyoteTimer_ = 0.0f;
-    float jumpBufferTimer_ = 0.0f;
-    bool jumpBuffered_ = false;  // pressed within the last JUMP_BUFFER_TIME and not yet used
+    // Keyboard latches: they belong to the keys, not to a dog.
     bool jumpHeld_ = false;
-    bool jumpCutArmed_ = false;  // a jump is rising: releasing the key cuts it. A launch disarms it.
-
-    CharacterType character_ = CharacterType::Bolts;
-    AbilityState abilityState_ = AbilityState::Ready;
-    float abilityActiveTimer_ = 0.0f;
-    float abilityCooldownTimer_ = 0.0f;
     bool abilityKeyHeld_ = false;
     bool inputResync_ = false;  // set by resyncInput(): the next handleInput() only records the held keys
 

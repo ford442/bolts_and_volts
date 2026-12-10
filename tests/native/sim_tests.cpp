@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "sim/Simulation.hpp"
@@ -627,16 +629,18 @@ TEST_CASE("the same inputs replay to the same state") {
 
 namespace {
 
-Hazard staticHazard(float x, float y, float w, float h) { return Hazard{{x, y}, {w, h}, x, x, 0.0f, true, 1.0f}; }
+Hazard staticHazard(float x, float y, float w, float h, std::string id = "") {
+    return Hazard{std::move(id), {x, y}, {w, h}, x, x, 0.0f, true, 1.0f};
+}
 
 Hazard patrolHazard(float x, float y, float w, float h, float x0, float x1, float speed) {
-    return Hazard{{x, y}, {w, h}, x0, x1, speed, true, 1.0f};
+    return Hazard{"", {x, y}, {w, h}, x0, x1, speed, true, 1.0f};
 }
 
 // Sitting on floorLevel's floor (top 0.1).
 Payload payloadAt(float x) { return Payload{{x, 0.3f}, {0.4f, 0.4f}, {0.0f, 0.0f}, false}; }
 
-Terminal terminalAt(float x, int target) { return Terminal{{x, 0.5f}, {0.6f, 0.8f}, target, false}; }
+Terminal terminalAt(float x, std::string target) { return Terminal{{x, 0.5f}, {0.6f, 0.8f}, std::move(target), false}; }
 
 // Walk right (or left) until `type` fires; returns that tick's events. Fails after `limit` ticks.
 Events walkUntil(Simulation& sim, SimEventType type, const InputState& input = RIGHT, int limit = 600) {
@@ -795,8 +799,8 @@ TEST_CASE("respawning drops the payload back on its pad") {
 
 TEST_CASE("a terminal under Volts disables its hazard; under Bolts it does nothing") {
     LevelSpec level = floorLevel({2.0f, 0.6f});  // standing on the terminal
-    level.terminals = {terminalAt(2.0f, 1)};
-    level.hazards = {staticHazard(-6.0f, 0.4f, 0.6f, 0.6f), staticHazard(6.0f, 0.4f, 0.6f, 0.6f)};
+    level.terminals = {terminalAt(2.0f, "right")};
+    level.hazards = {staticHazard(-6.0f, 0.4f, 0.6f, 0.6f, "left"), staticHazard(6.0f, 0.4f, 0.6f, 0.6f, "right")};
 
     SUBCASE("Bolts: nothing, and a grounded Bolts press is not a pound either") {
         Simulation sim = load(level);
@@ -841,8 +845,8 @@ TEST_CASE("a terminal under Volts disables its hazard; under Bolts it does nothi
 
 TEST_CASE("the terminal shares the ability key without stealing it") {
     LevelSpec level = floorLevel({-2.0f, 0.6f});
-    level.terminals = {terminalAt(0.0f, 0)};  // x in [-0.3, 0.3]
-    level.hazards = {staticHazard(6.0f, 0.4f, 0.6f, 0.6f)};
+    level.terminals = {terminalAt(0.0f, "gate")};  // x in [-0.3, 0.3]
+    level.hazards = {staticHazard(6.0f, 0.4f, 0.6f, 0.6f, "gate")};
     Simulation sim = load(level);
     sim.switchCharacter();
     settle(sim);

@@ -16,9 +16,13 @@ import {
  */
 
 export type {
+  CatPatrol,
+  CoreCat,
+  CoreDoor,
   CoreHazard,
   CoreLauncher,
   CoreLevel,
+  CorePlate,
   CorePlatform,
   CoreTerminal,
   HazardPatrol,
@@ -64,12 +68,22 @@ export type DecorConfig = {
   uv: [number, number, number, number] | null;
 };
 
+/** A dialogue box's line, index-aligned with `CoreLevel.dialogue` (the simulation reports which box by index). */
+export type DialogueLine = { text: string; speaker: string };
+
 export type LevelData = {
   coreLevel: CoreLevel;
   backgroundLayers: BackgroundLayerConfig[];
   decor: DecorConfig[];
   platformVisualFlags: boolean[];
+  dialogue: DialogueLine[];
 };
+
+/**
+ * The id a legacy `disablesHazard` index gives its hazard when that hazard has none (kept hazards, so the index means
+ * what it always meant). An author id cannot start with "#" by accident.
+ */
+export const legacyHazardId = (index: number): string => `#hazard-${index}`;
 
 export const DEFAULT_BACKGROUND_LAYER: ParallaxBackgroundConfig = {
   mode: 'parallax',
@@ -189,6 +203,7 @@ export const normalizeLevelData = (level: unknown): LevelData => {
       backgroundLayers: [DEFAULT_BACKGROUND_LAYER],
       decor: [],
       platformVisualFlags: fallbackPlatforms.map(() => true),
+      dialogue: [],
     };
   }
 
@@ -201,10 +216,11 @@ export const normalizeLevelData = (level: unknown): LevelData => {
   if (parsed.camera && Object.keys(parsed.camera).length > 0) coreLevel.camera = parsed.camera;
 
   // Only the fields C++ reads cross the boundary (no `label`, `visual`, or `oneWay: false`).
-  const platforms = (parsed.platforms ?? []).map(({ position, size, oneWay, patrol }) => ({
+  const platforms = (parsed.platforms ?? []).map(({ position, size, oneWay, breakable, patrol }) => ({
     position,
     size,
     ...(oneWay === true ? { oneWay } : {}),
+    ...(breakable === true ? { breakable } : {}),
     ...(patrol ? { patrol } : {}),
   }));
   coreLevel.platforms = platforms.length > 0 ? platforms : fallbackPlatforms;
@@ -215,18 +231,57 @@ export const normalizeLevelData = (level: unknown): LevelData => {
   if (goals) coreLevel.goals = goals;
   const checkpoints = nonEmpty(parsed.checkpoints?.map(box));
   if (checkpoints) coreLevel.checkpoints = checkpoints;
-  const hazards = nonEmpty(parsed.hazards?.map((hazard) => ({ ...box(hazard), ...(hazard.patrol ? { patrol: hazard.patrol } : {}) })));
-  if (hazards) coreLevel.hazards = hazards;
+  const hazards = nonEmpty(
+    parsed.hazards?.map((hazard) => ({
+      ...box(hazard),
+      ...(hazard.id !== undefined ? { id: hazard.id } : {}),
+      ...(hazard.patrol ? { patrol: hazard.patrol } : {}),
+    })),
+  );
   if (parsed.payload) coreLevel.payload = box(parsed.payload);
-  const terminals = nonEmpty(parsed.terminals?.map((terminal) => ({ ...box(terminal), disablesHazard: terminal.disablesHazard })));
+  // Targets are ids. A legacy `disablesHazard` index (when there is no `target`) names that hazard's id, giving the
+  // hazard one if it has none; an index past the hazards targets nothing.
+  const terminals = nonEmpty(
+    parsed.terminals?.map((terminal) => {
+      let target = terminal.target;
+      if (target === undefined && terminal.disablesHazard !== undefined) {
+        const hazard = hazards?.[terminal.disablesHazard];
+        if (hazard) target = hazard.id ??= legacyHazardId(terminal.disablesHazard);
+      }
+      return { ...box(terminal), ...(target !== undefined ? { target } : {}) };
+    }),
+  );
+  if (hazards) coreLevel.hazards = hazards;
   if (terminals) coreLevel.terminals = terminals;
   const launchers = nonEmpty(parsed.launchers?.map((launcher) => ({ ...box(launcher), velocity: launcher.velocity })));
   if (launchers) coreLevel.launchers = launchers;
+  if (parsed.partner) coreLevel.partner = parsed.partner;
+  const doors = nonEmpty(parsed.doors?.map((door) => ({ id: door.id, ...box(door) })));
+  if (doors) coreLevel.doors = doors;
+  const crates = nonEmpty(parsed.crates?.map(box));
+  if (crates) coreLevel.crates = crates;
+  const plates = nonEmpty(
+    parsed.plates?.map((plate) => ({ ...box(plate), target: plate.target, ...(plate.latch === true ? { latch: true as const } : {}) })),
+  );
+  if (plates) coreLevel.plates = plates;
+  const cats = nonEmpty(
+    parsed.cats?.map((cat) => ({
+      ...box(cat),
+      ...(cat.patrol ? { patrol: cat.patrol } : {}),
+      ...(cat.faceLeft === true ? { faceLeft: true as const } : {}),
+    })),
+  );
+  if (cats) coreLevel.cats = cats;
+  const collectibles = nonEmpty(parsed.collectibles?.map(box));
+  if (collectibles) coreLevel.collectibles = collectibles;
+  const dialogue = parsed.dialogue ?? [];
+  if (dialogue.length > 0) coreLevel.dialogue = dialogue.map(box);
 
   return {
     coreLevel,
     backgroundLayers: backgroundLayerConfigs(parsed),
     decor: decorConfigs(parsed),
     platformVisualFlags: platforms.length > 0 ? (parsed.platforms ?? []).map((platform) => platform.visual ?? true) : fallbackPlatforms.map(() => true),
+    dialogue: dialogue.map(({ text, speaker }) => ({ text: text.trim(), speaker: speaker?.trim() ?? '' })),
   };
 };

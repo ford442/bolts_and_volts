@@ -33,10 +33,10 @@ Bolts & Volts is a 2D platformer combining C++ game logic with a React/WebGL2 fr
 ### Core Components
 
 1. **Game Logic (C++/WASM)**
-   - Location: `cpp/src/` — gameplay rules in `sim/` (`Simulation.cpp`, `Collision.cpp`, `Movers.cpp`, `Triggers.cpp`, `Courier.cpp`; no emscripten; tested natively), embind adapter in `Game.cpp`, cosmetic particles in `ParticleSystem.hpp`
+   - Location: `cpp/src/` — gameplay rules in `sim/` (`Simulation.cpp`, `Collision.cpp`, `Movers.cpp`, `Triggers.cpp`, `Courier.cpp`, `Cats.cpp`; no emscripten; tested natively), embind adapter in `Game.cpp`, cosmetic particles in `ParticleSystem.hpp`
    - Compiled via Emscripten to `src/wasm/main.js`
    - Exported functions: `update()`, `handleInput()`, `captureFrame()` + `framePtr()` (one float snapshot per frame, read via `HEAPF32`), `loadLevel()` (takes an already-normalized level)
-   - Uses callbacks (`setSoundCallback`, `setLevelCompleteCallback`) for JavaScript interop
+   - Uses callbacks (`setSoundCallback`, `setLevelCompleteCallback` with the mission results, `setCheckpointCallback`, `setDialogueCallback`) for JavaScript interop
 
 2. **TypeScript/React Frontend** (`src/`)
    - **Components:**

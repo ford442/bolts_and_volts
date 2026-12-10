@@ -1,0 +1,53 @@
+{
+  "$schema": "./level.schema.json",
+  "name": "Courier Run - Two-Dog Job",
+  "description": "Both dogs this time; C swaps who you drive and the other stays put. Bolts sits on the plate to hold the door for Volts, Volts hovers over the pit to the terminal that wedges it open for good, then Bolts drops in, hops the live rail, stuns the tunnel cat and makes the drop-off.",
+  "author": "Core Team",
+  "spawn": { "x": 0.0, "y": 0.4 },
+  "partner": { "x": 3.5, "y": 0.4 },
+  "bounds": { "min": { "x": -3.4, "y": -4.4 }, "max": { "x": 26.4, "y": 4.5 } },
+  "camera": { "followY": true, "verticalDeadzone": 0.8, "lookAheadY": 0.6 },
+  "platforms": [
+    { "position": { "x": 1.7, "y": -0.2 }, "size": { "x": 9.4, "y": 0.4 }, "label": "start-floor" },
+    { "position": { "x": -3.2, "y": 0.0 }, "size": { "x": 0.4, "y": 9.0 }, "label": "left-wall" },
+    { "position": { "x": 1.7, "y": 3.2 }, "size": { "x": 9.4, "y": 0.4 }, "label": "start-ceiling" },
+    { "position": { "x": 7.2, "y": -0.2 }, "size": { "x": 1.6, "y": 0.4 }, "label": "door-ledge" },
+    { "position": { "x": 13.5, "y": -0.2 }, "size": { "x": 3.0, "y": 0.4 }, "label": "terminal-ledge" },
+    { "position": { "x": 16.2, "y": -4.2 }, "size": { "x": 19.6, "y": 0.4 }, "label": "pit-floor" },
+    { "position": { "x": 22.5, "y": -2.5 }, "size": { "x": 7.0, "y": 0.4 }, "label": "tunnel-ceiling" },
+    { "position": { "x": 26.2, "y": 0.0 }, "size": { "x": 0.4, "y": 9.0 }, "label": "right-wall" }
+  ],
+  "plates": [
+    { "position": { "x": 2.0, "y": 0.1 }, "size": { "x": 1.0, "y": 0.2 }, "target": "door-a", "label": "door-plate" }
+  ],
+  "doors": [
+    { "id": "door-a", "position": { "x": 6.2, "y": 1.5 }, "size": { "x": 0.4, "y": 3.0 } }
+  ],
+  "hazards": [
+    { "position": { "x": 16.0, "y": -3.9 }, "size": { "x": 0.5, "y": 0.2 }, "label": "live-rail" }
+  ],
+  "terminals": [
+    { "position": { "x": 13.8, "y": 0.4 }, "size": { "x": 0.6, "y": 0.8 }, "target": "door-a", "label": "door-terminal" }
+  ],
+  "cats": [
+    { "position": { "x": 22.5, "y": -3.75 }, "size": { "x": 0.75, "y": 0.5 }, "patrol": { "x0": 20.0, "x1": 24.5, "speed": 1.2 }, "label": "tunnel-cat" }
+  ],
+  "checkpoints": [
+    { "position": { "x": 7.4, "y": 0.5 }, "size": { "x": 1.0, "y": 1.0 }, "label": "door-ledge" },
+    { "position": { "x": 18.0, "y": -3.5 }, "size": { "x": 1.0, "y": 1.0 }, "label": "tunnel-mouth" }
+  ],
+  "collectibles": [
+    { "position": { "x": 4.5, "y": 2.0 }, "size": { "x": 0.5, "y": 0.5 }, "label": "start-high" },
+    { "position": { "x": 13.8, "y": 1.9 }, "size": { "x": 0.5, "y": 0.5 }, "label": "over-the-terminal" },
+    { "position": { "x": 9.5, "y": -3.6 }, "size": { "x": 0.5, "y": 0.5 }, "label": "pit" }
+  ],
+  "dialogue": [
+    { "position": { "x": 0.0, "y": 0.6 }, "size": { "x": 1.4, "y": 1.2 }, "speaker": "Volts", "text": "Two dogs, one door, one button. You sit on the button, Bolts. You're good at sitting." },
+    { "position": { "x": 2.0, "y": 0.6 }, "size": { "x": 1.0, "y": 1.2 }, "speaker": "Bolts", "text": "Fine. Press C to drive Volts. I'll be here. Holding. The button." },
+    { "position": { "x": 13.0, "y": 0.6 }, "size": { "x": 1.0, "y": 1.2 }, "speaker": "Volts", "text": "This terminal runs the door. One poke and it stays open. Probably." },
+    { "position": { "x": 19.2, "y": -3.4 }, "size": { "x": 1.0, "y": 1.2 }, "speaker": "Bolts", "text": "Another tunnel cat. They must breed them down here." }
+  ],
+  "goals": [
+    { "position": { "x": 25.6, "y": -3.5 }, "size": { "x": 0.8, "y": 1.0 } }
+  ]
+}

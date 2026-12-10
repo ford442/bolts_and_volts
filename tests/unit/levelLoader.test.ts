@@ -18,6 +18,7 @@ const levelJson = (name: string) => ({
   platforms: [{ position: { x: 0, y: -1 }, size: { x: 4, y: 0.5 } }],
   goals: [{ position: { x: 3, y: 0 }, size: { x: 1, y: 1 } }],
   checkpoints: [{ position: { x: 1, y: 0 }, size: { x: 1, y: 1 } }],
+  dialogue: [{ position: { x: 1, y: 0 }, size: { x: 1, y: 1 }, text: ' Mind the gap. ', speaker: 'Volts' }],
   author: 'File Author',
 });
 
@@ -59,6 +60,7 @@ const setup = (files: Record<string, unknown>, initialProgress: Progress = empty
     disposed: () => false,
     onTarget: (id) => events.push(`target ${id}`),
     onSimLevel: (id) => events.push(`sim ${id}`),
+    onDialogue: (lines) => events.push(`dialogue ${lines.map((line) => `${line.speaker}: ${line.text}`).join(' | ')}`),
     onIssues: (issues) => events.push(issues ? `issues ${issues.errors}/${issues.warnings}` : 'no issues'),
     onMetadata: (m) => metadata.push(m),
     now: () => 42,
@@ -83,7 +85,8 @@ describe('createLevelLoader', () => {
     expect(rig.assets.platforms).toBe(rig.loaded[0].platforms);
     expect(rig.assets.goals).toEqual([{ position: { x: 3, y: 0 }, size: { x: 1, y: 1 } }]);
     expect(rig.assets.platformVisualFlags).toEqual([true]);
-    expect(rig.events).toEqual(['target a', 'no issues', 'sim a', 'music ./background-music.mp3']);
+    expect(rig.events).toEqual(['target a', 'no issues', 'sim a', 'dialogue Volts: Mind the gap.', 'music ./background-music.mp3']);
+    expect(rig.loaded[0].dialogue).toEqual([{ position: { x: 1, y: 0 }, size: { x: 1, y: 1 } }]);
     expect(rig.metadata).toEqual([{ id: 'a', name: 'From File', description: '', author: 'File Author' }]);
   });
 
@@ -114,7 +117,7 @@ describe('createLevelLoader', () => {
 
   it('restores a saved checkpoint, forgets one the level no longer has, and forgets it on a restart', async () => {
     const files = { 'a.json': levelJson('A') };
-    const saved: Progress = { completed: [], checkpoints: { a: 0 } };
+    const saved: Progress = { completed: [], checkpoints: { a: 0 }, bests: {} };
 
     const resume = setup(files, saved);
     await createLevelLoader(resume.deps).load('a');

@@ -190,6 +190,10 @@
             "description": "Makes the platform move back and forth between (x0, y0) and (x1, y1), starting at the point of the path nearest `position`.",
             "additionalProperties": false
           },
+          "breakable": {
+            "type": "boolean",
+            "description": "true: a ground pound coming down onto it destroys it (and keeps going)."
+          },
           "label": {
             "description": "Free-form note for authors; ignored by the game."
           }
@@ -198,7 +202,7 @@
           "position",
           "size"
         ],
-        "description": "A solid box (or a one-way, or a moving platform).",
+        "description": "A solid box (or a one-way, a moving or a breakable platform).",
         "additionalProperties": false
       },
       "description": "Solid boxes, in resolve order. Missing, empty or all invalid: a built-in fallback set is loaded."
@@ -314,6 +318,10 @@
       "items": {
         "type": "object",
         "properties": {
+          "id": {
+            "type": "string",
+            "description": "A name for this entry; plates and terminals name it in `target`. Doors and hazards share one namespace."
+          },
           "position": {
             "type": "object",
             "properties": {
@@ -382,7 +390,7 @@
           "position",
           "size"
         ],
-        "description": "Touching it while enabled respawns the player.",
+        "description": "Touching it while enabled respawns the player. A terminal or plate naming its `id` switches it off.",
         "additionalProperties": false
       },
       "description": "Touching an enabled one respawns the player."
@@ -478,10 +486,14 @@
             ],
             "description": "Full width and height, world units."
           },
+          "target": {
+            "type": "string",
+            "description": "Id of the door Volts opens, or the hazard Volts switches off, with the ability key (for good)."
+          },
           "disablesHazard": {
             "type": "integer",
             "minimum": 0,
-            "description": "Index into the level's valid hazards that Volts disables with the ability key."
+            "description": "Deprecated (use `target`): index into the level's valid hazards that Volts disables."
           },
           "label": {
             "description": "Free-form note for authors; ignored by the game."
@@ -489,8 +501,7 @@
         },
         "required": [
           "position",
-          "size",
-          "disablesHazard"
+          "size"
         ],
         "additionalProperties": false
       },
@@ -568,6 +579,397 @@
         "additionalProperties": false
       },
       "description": "Entering one sets the player's velocity."
+    },
+    "partner": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number",
+          "description": "World units, +x is right."
+        },
+        "y": {
+          "type": "number",
+          "description": "World units, +y is up."
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "description": "Present: a second dog starts here. Bolts starts at `spawn`, Volts here, and C swaps between them."
+    },
+    "doors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "A name for this entry; plates and terminals name it in `target`. Doors and hazards share one namespace."
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World units, +x is right."
+              },
+              "y": {
+                "type": "number",
+                "description": "World units, +y is up."
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "description": "Centre of the box, world units."
+          },
+          "size": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World units, +x is right."
+              },
+              "y": {
+                "type": "number",
+                "description": "World units, +y is up."
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "description": "Full width and height, world units."
+          },
+          "label": {
+            "description": "Free-form note for authors; ignored by the game."
+          }
+        },
+        "required": [
+          "id",
+          "position",
+          "size"
+        ],
+        "description": "A solid box that opens while a plate or terminal naming its `id` is active.",
+        "additionalProperties": false
+      },
+      "description": "Solid boxes that plates and terminals open by id."
+    },
+    "crates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World units, +x is right."
+              },
+              "y": {
+                "type": "number",
+                "description": "World units, +y is up."
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "description": "Centre of the box, world units."
+          },
+          "size": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World units, +x is right."
+              },
+              "y": {
+                "type": "number",
+                "description": "World units, +y is up."
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "description": "Full width and height, world units."
+          },
+          "label": {
+            "description": "Free-form note for authors; ignored by the game."
+          }
+        },
+        "required": [
+          "position",
+          "size"
+        ],
+        "additionalProperties": false
+      },
+      "description": "Heavy boxes: they fall, hold plates down, and break under a ground pound."
+    },
+    "plates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World units, +x is right."
+              },
+              "y": {
+                "type": "number",
+                "description": "World units, +y is up."
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "description": "Centre of the box, world units."
+          },
+          "size": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World units, +x is right."
+              },
+              "y": {
+                "type": "number",
+                "description": "World units, +y is up."
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "description": "Full width and height, world units."
+          },
+          "target": {
+            "type": "string",
+            "description": "Id of the door it opens, or the hazard it switches off, while pressed."
+          },
+          "latch": {
+            "type": "boolean",
+            "description": "true: stays pressed for good after the first press."
+          },
+          "label": {
+            "description": "Free-form note for authors; ignored by the game."
+          }
+        },
+        "required": [
+          "position",
+          "size",
+          "target"
+        ],
+        "description": "Pressed while a crate or Bolts is on it (Volts is too light).",
+        "additionalProperties": false
+      },
+      "description": "Pressure plates: pressed by a crate or Bolts."
+    },
+    "cats": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World units, +x is right."
+              },
+              "y": {
+                "type": "number",
+                "description": "World units, +y is up."
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "description": "Centre of the box, world units."
+          },
+          "size": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World units, +x is right."
+              },
+              "y": {
+                "type": "number",
+                "description": "World units, +y is up."
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "description": "Full width and height, world units."
+          },
+          "patrol": {
+            "type": "object",
+            "properties": {
+              "x0": {
+                "type": "number",
+                "description": "Left end of its range."
+              },
+              "x1": {
+                "type": "number",
+                "description": "Right end of its range (x0 and x1 are swapped if reversed)."
+              },
+              "speed": {
+                "type": "number",
+                "description": "Pacing speed, units per second (0: it sits, and pounces in place)."
+              }
+            },
+            "required": [
+              "x0",
+              "x1",
+              "speed"
+            ],
+            "description": "Paces x in [x0, x1]; a pounce never leaves that range.",
+            "additionalProperties": false
+          },
+          "faceLeft": {
+            "type": "boolean",
+            "description": "true: starts looking left (default: right)."
+          },
+          "label": {
+            "description": "Free-form note for authors; ignored by the game."
+          }
+        },
+        "required": [
+          "position",
+          "size"
+        ],
+        "description": "A space cat: pounces at a dog it sees ahead of it; touching it respawns the dog; a ground pound stuns it.",
+        "additionalProperties": false
+      },
+      "description": "Space cats."
+    },
+    "collectibles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World units, +x is right."
+              },
+              "y": {
+                "type": "number",
+                "description": "World units, +y is up."
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "description": "Centre of the box, world units."
+          },
+          "size": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World units, +x is right."
+              },
+              "y": {
+                "type": "number",
+                "description": "World units, +y is up."
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "description": "Full width and height, world units."
+          },
+          "label": {
+            "description": "Free-form note for authors; ignored by the game."
+          }
+        },
+        "required": [
+          "position",
+          "size"
+        ],
+        "additionalProperties": false
+      },
+      "description": "Picked up on touch; counted in the mission results."
+    },
+    "dialogue": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World units, +x is right."
+              },
+              "y": {
+                "type": "number",
+                "description": "World units, +y is up."
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "description": "Centre of the box, world units."
+          },
+          "size": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number",
+                "description": "World units, +x is right."
+              },
+              "y": {
+                "type": "number",
+                "description": "World units, +y is up."
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "description": "Full width and height, world units."
+          },
+          "text": {
+            "type": "string",
+            "description": "The line shown."
+          },
+          "speaker": {
+            "type": "string",
+            "description": "Who says it, shown before the line (e.g. \"Bolts\")."
+          },
+          "label": {
+            "description": "Free-form note for authors; ignored by the game."
+          }
+        },
+        "required": [
+          "position",
+          "size",
+          "text"
+        ],
+        "description": "The first time the dog you drive enters it, its line is shown for a few seconds.",
+        "additionalProperties": false
+      },
+      "description": "Boxes that show a line the first time the driven dog enters them."
     },
     "backgroundLayers": {
       "type": "array",

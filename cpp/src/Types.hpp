@@ -14,14 +14,43 @@ struct PlatformPatrol {
     float speed;
 };
 
-// A solid box. Goals and checkpoints reuse it as a plain trigger box and ignore `oneWay` and `patrol`.
+// A solid box. Goals and checkpoints reuse it as a plain trigger box and ignore the flags and `patrol`.
 // `oneWay`: only the top face is solid, and only for a body that was at or above it and is not rising.
 // `patrol`: a moving platform; Simulation::loadLevel keeps it static unless the path and speed are usable.
+// `breakable`: a ground pound coming down onto it destroys it (and carries on through); nothing else does.
 struct Platform {
     Vec2 position;
     Vec2 size;
     bool oneWay = false;
     std::optional<PlatformPatrol> patrol = std::nullopt;
+    bool breakable = false;
+};
+
+// A door: a solid box addressed by `id` (plates and terminals name it in their `target`). Open while any of its
+// sources is active; it closes only once nothing (a dog or a crate) is inside it.
+struct Door {
+    std::string id;
+    Vec2 position;
+    Vec2 size;
+    bool open = false;
+};
+
+// A heavy box that falls until it rests on a platform, a closed door or another crate. Solid for the dogs (they
+// stand on it and ride it down), it holds a plate down, and a ground pound breaks it. It never moves sideways and does
+// not ride moving platforms.
+struct Crate {
+    Vec2 position;
+    Vec2 size;
+};
+
+// A pressure plate: a trigger box that is pressed while a crate or Bolts (Volts is too light) overlaps it. While
+// pressed (or forever after its first press, with `latch`) it activates `target`: a door opens, a hazard switches off.
+struct Plate {
+    Vec2 position;
+    Vec2 size;
+    std::string target;
+    bool latch = false;
+    bool pressed = false;
 };
 
 // Trigger (strict overlap, never solid). Entering one replaces the player's velocity with `velocity`; it re-arms once
@@ -33,8 +62,10 @@ struct Launcher {
 };
 
 // Overlap respawns the player at the respawn point (the level spawn, or the latest checkpoint). With speed > 0 it patrols x in [x0, x1] at a constant speed
-// (`direction` is +1 or -1); speed 0 is a static hazard (x0 == x1 == position.x). Disabled by a terminal.
+// (`direction` is +1 or -1); speed 0 is a static hazard (x0 == x1 == position.x). Switched off while a terminal or
+// plate that names its `id` is active.
 struct Hazard {
+    std::string id;
     Vec2 position;
     Vec2 size;
     float x0;
@@ -53,13 +84,44 @@ struct Payload {
     bool carried;
 };
 
-// Volts pressing the ability key while overlapping an unused terminal disables hazard `targetHazard` (index into
-// the level's hazards; -1 or out of range: nothing). One use per level load.
+// Volts pressing the ability key while overlapping an unused terminal activates `target` for good (a door opens, a
+// hazard switches off; an empty or unknown id: nothing). One use per level load.
 struct Terminal {
     Vec2 position;
     Vec2 size;
-    int targetHazard;
+    std::string target;
     bool used;
+};
+
+enum class CatState {
+    Patrol = 0,   // pacing [x0, x1] (or sitting still), looking ahead
+    Notice = 1,   // saw a dog: crouched, about to pounce
+    Pounce = 2,   // in the air towards it, never leaving [x0, x1]
+    Recover = 3,  // landed, catching its breath
+    Stunned = 4   // a ground pound got it: harmless for a while
+};
+
+// A space cat. Patrols x in [x0, x1] at `speed` (0: sits) on the line y = its authored position. Facing a dog that is
+// within reach and level with it (not hovering), it crouches, then pounces in an arc that stays inside [x0, x1].
+// Touching it respawns the dog, unless the cat is stunned: a ground pound that lands on it or next to it stuns it.
+struct Cat {
+    Vec2 position;
+    Vec2 size;
+    float x0;
+    float x1;
+    float speed;
+    float direction = 1.0f;  // +1 right, -1 left; also where it looks
+    float baseY = 0.0f;
+    CatState state = CatState::Patrol;
+    float timer = 0.0f;
+    Vec2 velocity{0.0f, 0.0f};
+};
+
+// A trigger box picked up by the first dog to touch it (the mission's collectibles), once per level load.
+struct Collectible {
+    Vec2 position;
+    Vec2 size;
+    bool collected = false;
 };
 
 struct InputState { bool left; bool right; bool jump; bool abilityKey; };
@@ -132,6 +194,18 @@ namespace CharacterStats {
     constexpr float VOLTS_HOVER_KEEP_FALL = 0.3f;        // share of fall speed kept when hover starts
 
     constexpr float SWITCH_KEEP_VX = 0.3f;               // share of horizontal speed kept on a character switch
+}
+
+// Space cat tuning (see Cat).
+namespace CatStats {
+    constexpr float SIGHT_RANGE = 3.5f;       // how far ahead it notices a dog (centre to centre, x)
+    constexpr float SIGHT_HEIGHT = 1.0f;      // a dog's feet within this of the cat's feet (y) are level with it
+    constexpr float NOTICE_TIME = 0.45f;      // crouch before the pounce: the window to back off or pound it
+    constexpr float POUNCE_SPEED_X = 4.5f;
+    constexpr float POUNCE_SPEED_Y = 5.0f;
+    constexpr float RECOVER_TIME = 0.6f;
+    constexpr float STUN_TIME = 3.0f;
+    constexpr float POUND_STUN_RADIUS = 1.6f; // a pound impact this close (x, and level with it) stuns it
 }
 
 #endif // TYPES_HPP

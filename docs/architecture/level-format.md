@@ -28,7 +28,7 @@ Every shipped level starts with `"$schema": "./level.schema.json"`. Editors that
 
 - World units, not pixels. The viewport is 10 world units wide (height follows aspect ratio).
 - **+Y is up**, +X is right. There is no fixed origin; `(0, 0)` is just a convention. Existing levels put the spawn ground near `y = -3`.
-- `position` for platforms, goals, hazards, the payload, terminals, launchers and decor is the **center** of the rectangle; `size` is full width/height.
+- `position` for platforms, goals, hazards, the payload, terminals, launchers, doors, crates, plates, cats, collectibles, dialogue boxes and decor is the **center** of the rectangle; `size` is full width/height.
 - Texture/`uv` rectangles are in **source-image pixels** of the shipped file (`public/platform.png` is 512×512; its 2048×2048 master is in `art/source/`).
 
 ## Top-level fields
@@ -43,11 +43,18 @@ Every shipped level starts with `"$schema": "./level.schema.json"`. Editors that
 | `killY` | no | number | C++ | World y of the **kill plane**: a player whose whole body is below it respawns (at the spawn or the latest checkpoint). Default: 8 units below `bounds.min.y`; with no `bounds`, 8 units below the lowest platform (a moving platform's path included); with neither, no kill plane. Keep it below the spawn: the validator reports a spawn below it, and the sim ignores a plane its own respawn point is past. |
 | `camera` | no | object | C++ | See below. |
 | `platforms` | effectively yes | array | C++ + renderer | If missing/empty/all-invalid, a **built-in fallback platform set** is loaded instead. |
+| `partner` | no | `{x, y}` | C++ + renderer | A second dog: Bolts starts at `spawn`, Volts here, and `C` swaps which one the keys drive. |
 | `goals` | no | array | C++ | Touching one completes the level (while carrying the `payload`, if the level has one). |
 | `checkpoints` | no | array | C++ | Entering one makes it the respawn point. |
 | `hazards` | no | array | C++ + renderer | Touching one respawns the player. Optional patrol. |
 | `payload` | no | object | C++ + renderer | One pickup. When present, goals only complete while it is carried. |
-| `terminals` | no | array | C++ + renderer | Volts + `E` disables a hazard. |
+| `terminals` | no | array | C++ + renderer | Volts + `E` switches on its `target`: opens a door or disables a hazard, by id. |
+| `doors` | no | array | C++ + renderer | Solid boxes with an `id`, open while a plate or terminal naming it is active. |
+| `crates` | no | array | C++ + renderer | Heavy solid boxes that fall, hold plates down, and break under a ground pound. |
+| `plates` | no | array | C++ + renderer | Pressure plates: pressed by Bolts or a crate, they switch on their `target`. |
+| `cats` | no | array | C++ + renderer | Space cats: patrol, notice, pounce. Contact respawns; a pound stuns. |
+| `collectibles` | no | array | C++ + renderer | Picked up on touch; counted in the mission results. |
+| `dialogue` | no | array | C++ + UI | Boxes that show a line once, the first time the driven dog enters. |
 | `launchers` | no | array | C++ + renderer | Entering one sets the player's velocity. |
 | `backgroundLayers` | no | array | renderer | Parallax and/or world-space painted layers. Default: single `./background.webp` parallax layer. |
 | `decor` | no | array | renderer | Default: none. |
@@ -61,6 +68,7 @@ Every shipped level starts with `"$schema": "./level.schema.json"`. Editors that
 | `visual` | no | boolean | `false` = collision only (no sprite drawn). Default `true`. |
 | `oneWay` | no | boolean | `true` = only the top face is solid (see below). Default `false`, a solid box. |
 | `patrol` | no | `{x0, y0, x1, y1, speed}` | Makes it a moving platform (see below). All five must be finite numbers or the platform is static. |
+| `breakable` | no | boolean | `true` = a ground pound landing on it destroys it (see below). Default `false`. |
 | `label` | no | string | Free-form author note; ignored by all loaders (`test-1.json` uses it). |
 
 Invisible collision example: `{ "position": {"x": 8.0, "y": -2.9}, "size": {"x": 0.8, "y": 0.8}, "visual": false }`.
@@ -71,6 +79,10 @@ Platforms are resolved in index order (among the valid entries) when the player 
 #### One-way platforms (`"oneWay": true`)
 
 Only the **top face** is solid, and only for a player whose feet were at or above that top before the move and who is not rising (`velocity.y <= 0`). A jump from below passes up through it; if the jump does not clear the top, the player falls back down through it too. It has no sides (walking into one at body height does nothing) and no underside. Landed on, it is an ordinary floor: grounded, coyote time when walking off, `Landed` on the tick of contact. There is no drop-through. Drawn with the platform texture at 60% opacity.
+
+#### Breakable platforms (`"breakable": true`)
+
+A solid platform (it may be one-way or moving too) that **Bolts's ground pound** destroys when the pound lands on its top: the dog falls on through, the platform stops colliding and stops being drawn, and the sim emits `Broke` (debris particles and the `land` sound). Nothing else breaks it: a plain landing, a launch, a crate or Volts's hover leave it whole. It stays broken until the next level load (a respawn does not rebuild it). Its snapshot entry is the platform's index in the `BROKEN` block. Drawn with the platform texture, warmed and darkened.
 
 #### Moving platforms (`patrol`)
 
@@ -116,11 +128,12 @@ Checkpoints are indexed by position among the **valid** entries, like hazards. T
 | `position` | yes | `{x, y}` | Center. Entry is skipped if missing or non-finite. |
 | `size` | yes | `{x, y}` | Width, height. |
 | `patrol` | no | `{x0, x1, speed}` | Moves along x between `x0` and `x1` at a constant `speed` (units/s), turning at each end. All three must be finite numbers or the hazard is static. `x0 > x1` is swapped, a negative `speed` uses its absolute value, `position.x` outside the range is clamped into it, and `speed: 0` is static. |
+| `id` | no | string | What plates and terminals name in `target` to disable it. Ids are shared with doors and must be unique across both. |
 | `label` | no | string | Author note; ignored. |
 
 Hazards are triggers, not solid: an **overlap** (touching edges do not count) puts the player back at the respawn point (`spawn`, or the latest checkpoint) at rest, ends any active ability (ready again), and returns a carried payload to its pad. Hazards, terminals and goals keep their state through a respawn; only a level load (`R`, level switch) resets them. A hazard a terminal has disabled stops moving and uses its disabled sprite.
 
-Hazards are indexed by position among the **valid** entries (like platform `visual` flags): an entry the loader skips does not take an index, and the validator says when that shifts a terminal's target.
+Hazards are indexed by position among the **valid** entries (like platform `visual` flags): an entry the loader skips does not take an index, and the validator says when that shifts a (deprecated) `disablesHazard` index. Name hazards by `id` instead.
 
 ### `payload`
 
@@ -138,10 +151,13 @@ A single object, not an array. Overlap picks it up; it then rides centred on top
 |---|---|---|---|
 | `position` | yes | `{x, y}` | Center. |
 | `size` | yes | `{x, y}` | Width, height. |
-| `disablesHazard` | yes | integer ≥ 0 | Index into the valid `hazards`. A missing or non-integer value skips the terminal; an index past the end makes it do nothing. |
+| `target` | yes* | string | The `id` of the door it opens or the hazard it disables. An id no door or hazard has makes it do nothing (the validator says so). |
+| `disablesHazard` | deprecated | integer ≥ 0 | The old index form, still loaded: index into the valid `hazards`, converted to that hazard's id (one is assigned if the hazard has none). Ignored when `target` is set. The validator warns either way. |
 | `label` | no | string | Author note; ignored. |
 
-Pressing the ability key (`E`) while **Volts** overlaps an unused terminal disables that hazard for the rest of the level load and marks the terminal used (shown by its used sprite). That press is the terminal's: it works on the ground or in the air, and while hover is on cooldown, and it does not start a hover or touch the cooldown. Away from a terminal, or at a used one, `E` is the ability as before. Bolts at a terminal gets no terminal effect: `E` stays the ground pound, which only works airborne.
+*A terminal with neither does nothing.
+
+Pressing the ability key (`E`) while **Volts** overlaps an unused terminal switches its target on for the rest of the level load and marks the terminal used (shown by its used sprite): a door opens for good, a hazard is disabled. That press is the terminal's: it works on the ground or in the air, and while hover is on cooldown, and it does not start a hover or touch the cooldown. Away from a terminal, or at a used one, `E` is the ability as before. Bolts at a terminal gets no terminal effect: `E` stays the ground pound, which only works airborne.
 
 Courier art uses `public/entities.png` through the instanced sprite batch. Its six 32×32 pixel rectangles occupy one horizontal row, in this order: hazard, hazard disabled, payload, payload carried, terminal, terminal used. The fixed rectangle table lives in `src/gl/renderer.ts`; level JSON does not override it. If the atlas cannot load, a console warning is logged and the original solid red/grey, bronze and green/dim-green textures remain the fallback.
 
@@ -150,11 +166,11 @@ Example (from `public/levels/courier-1.json`):
 ```json
 "hazards": [
   { "position": { "x": 10.0, "y": -2.55 }, "size": { "x": 0.7, "y": 0.5 }, "patrol": { "x0": 8.0, "x1": 12.0, "speed": 1.2 } },
-  { "position": { "x": 20.0, "y": -1.0 }, "size": { "x": 0.4, "y": 3.6 } }
+  { "id": "laser-gate", "position": { "x": 20.0, "y": -1.0 }, "size": { "x": 0.4, "y": 3.6 } }
 ],
 "payload": { "position": { "x": 3.0, "y": -2.6 }, "size": { "x": 0.4, "y": 0.4 } },
 "terminals": [
-  { "position": { "x": 17.0, "y": -2.4 }, "size": { "x": 0.6, "y": 0.8 }, "disablesHazard": 1 }
+  { "position": { "x": 17.0, "y": -2.4 }, "size": { "x": 0.6, "y": 0.8 }, "target": "laser-gate" }
 ]
 ```
 
@@ -172,6 +188,65 @@ Example (from `public/levels/courier-2.json`):
   { "position": { "x": 22.0, "y": -1.3 }, "size": { "x": 1.0, "y": 0.4 }, "velocity": { "x": 0.0, "y": 19.0 } }
 ]
 ```
+
+### `doors[]`, `plates[]` and signals
+
+| Field | Required | Type | Notes |
+|---|---|---|---|
+| `doors[].id` | yes | string | Non-empty, unique across doors and hazards. A door without one is skipped. |
+| `doors[].position`, `size` | yes | `{x, y}` | The closed door's box. |
+| `plates[].position`, `size` | yes | `{x, y}` | A trigger box, usually a thin strip on a floor. |
+| `plates[].target` | yes | string | The door it opens or the hazard it disables while pressed. |
+| `plates[].latch` | no | boolean | `true` = once pressed it stays pressed for the rest of the level load. |
+
+A **door** is a solid box while closed and nothing while open (it does not slide; it is drawn faint when open). It is open while **any** source naming it is active: a pressed plate, or a used terminal (which never lets go). A door that should close stays open while a dog or a crate is inside its box and shuts on the first tick it is clear, so it never closes on anything. Events `DoorOpened` / `DoorClosed` (no sound yet).
+
+A **plate** is pressed while **Bolts** (driven or idle; Volts is too light) touches it or a crate overlaps it, and lets go the tick neither does, unless it latches. `PlatePressed` fires on each press. A plate or terminal that names a hazard disables it while active, as terminals always did.
+
+The validator reports a duplicate id, a `target` that names nothing (with the ids that exist), and a door nothing names (it can never open).
+
+### `crates[]`
+
+`{ position, size }`. A heavy box: solid to the dogs, it falls (same gravity, same terminal speed) until it rests on a platform, an closed door, or another crate (moving platforms do not hold crates; a crate landing on a dog carries or pushes it like a mover, never crushing it). It never moves sideways. It holds down any plate it overlaps. A ground pound landing on it **breaks** it, like a breakable platform (`Broke`); it does not come back until the level reloads, so a crate a puzzle needs is a crate the player can lose (`R` restarts). Courier-3 drops one through a breakable floor onto a plate.
+
+### `cats[]`
+
+| Field | Required | Type | Notes |
+|---|---|---|---|
+| `position`, `size` | yes | `{x, y}` | Its box; `position.y` is the line it walks on (put its bottom on a floor). |
+| `patrol` | no | `{x0, x1, speed}` | Paces between `x0` and `x1`, as hazard patrols. Without it the cat sits still (and pounces in place). |
+| `faceLeft` | no | boolean | Starts facing left. Default right. |
+
+A cat is a trigger (never solid) with a fixed rule set, no randomness (constants in `CatStats`, `cpp/src/Types.hpp`):
+
+1. **Patrol:** paces its range, facing the way it walks.
+2. **Notice:** a dog **ahead** of it within 3.5 units, with its feet within 1.0 of the cat's, is seen; the cat stops and crouches for 0.45 s. A hovering Volts is not seen (hover passes over). It turns pink.
+3. **Pounce:** a hop toward the way it faces (4.5 units/s across, 5 up), clamped to its patrol range, back down onto its line.
+4. **Recover:** 0.6 s sitting where it landed, then back to patrol.
+
+**Contact** with a cat in any state but stunned respawns that dog. A **ground pound** stuns every cat it touches on the way down, and on landing every cat within 1.6 units (centre to nearest edge, feet level): **stunned** for 3 s it is grey, harmless and can be walked through (`CatStunned`). The reliable play is to stand just outside a pounce's reach, let it pounce, and pound beside it while it recovers.
+
+### `collectibles[]`
+
+`{ position, size }`. Picked up by the first dog to touch one (`Collected`), counted in the mission results, gone for the rest of the level load (a respawn does not bring it back).
+
+### `dialogue[]`
+
+| Field | Required | Type | Notes |
+|---|---|---|---|
+| `position`, `size` | yes | `{x, y}` | The trigger box. |
+| `text` | yes | string | The line (keep it short). |
+| `speaker` | no | string | Shown before the line. |
+
+The first time the **driven** dog enters a box (once per level load), the sim emits `DialogueTriggered` with its index and the shell shows the line at the bottom of the screen for a few seconds (`DialogueOverlay`; React state only on the trigger). Only the boxes reach C++; the text stays in TypeScript, index-aligned.
+
+### `partner` (two dogs)
+
+`partner: { x, y }` puts both dogs on the field: **Bolts** at `spawn` and **Volts** at `partner`, whatever character the previous level ended on. `C` swaps which dog the keys drive (`ControlSwapped`, the `switch` sound) instead of switching character. The other dog keeps simulating with no input: it stands where it was left (holding a plate down, waiting at a terminal), still falls, rides movers, can be caught by a cat. The dogs do not collide with each other. Checkpoints move both dogs' respawn point and `restoreCheckpoint` puts both on it; each dog respawns on its own. The camera follows the driven dog. With a `payload`, only the dog carrying it completes a goal; without one, either dog does.
+
+### Mission results
+
+The sim counts each run from the level load: `ticks` (1/60 s, frozen when the level completes), `respawns`, `collected` and the level's `collectibles` total. They arrive with the level-complete callback (`Game::setLevelCompleteCallback`) and from `Game::getResults()`; the complete screen shows time, respawns and collectibles against the level's best (see *Progress*).
 
 ### `camera`
 
@@ -271,14 +346,14 @@ Each successful level load selects its manifest music. A new track replaces the 
 
 ### The route: `next`
 
-Only the level-complete screen follows `next` (`resolveNextLevel` in `src/game/session.ts`). The dropdown and `1`-`9` still jump to any level. When the entry has no `next`, or it names an id the manifest does not have, the screen shows no Next button and one line saying the route ends; it **never wraps** to the first level. An unknown id is also a `console.warn` when the level is completed. The shipped manifest chains `test-1 → demo-decor → demo-pano → courier-1 → courier-2` (the end); a test keeps it free of dangling ids and loops.
+Only the level-complete screen follows `next` (`resolveNextLevel` in `src/game/session.ts`). The dropdown and `1`-`9` still jump to any level. When the entry has no `next`, or it names an id the manifest does not have, the screen shows no Next button and one line saying the route ends; it **never wraps** to the first level. An unknown id is also a `console.warn` when the level is completed. The shipped manifest chains `test-1 → demo-decor → demo-pano → courier-1 → courier-2 → courier-3 → courier-4` (the end); a test keeps it free of dangling ids and loops.
 
 ### Progress (`localStorage`)
 
-Kept in the browser only, under the key `bolts-and-volts:progress:v1`: `{ "completed": [levelId, ...], "checkpoints": { levelId: index } }`. No server, no account. A missing, unreadable or blocked store just means no progress.
+Kept in the browser only, under the key `bolts-and-volts:progress:v2`: `{ "completed": [levelId, ...], "checkpoints": { levelId: index }, "bests": { levelId: { "ticks", "respawns", "collected", "collectibles" } } }`. No server, no account. A missing, unreadable or blocked store just means no progress. A value under the old `bolts-and-volts:progress:v1` key (no `bests`) is migrated on the first load and its key removed.
 
 - **Boot** starts at the first manifest entry not in `completed`, or the first entry when all are. Ids no longer in the manifest are ignored.
-- **Completing** a level adds it to `completed` and forgets its checkpoint. A checkpoint is saved as soon as it is entered.
+- **Completing** a level adds it to `completed`, forgets its checkpoint, and merges the run into its `bests`, field by field (fastest time, fewest respawns, most collected; not necessarily from one run). A checkpoint is saved as soon as it is entered.
 - **Loading a level** (boot, dropdown, `1`-`9`, Next) puts the player back on that level's saved checkpoint via `Game::restoreCheckpoint(index)` after `loadLevel`. Only the position is restored: velocity, character and ability timers start fresh, and hazard / terminal / goal / payload state is the fresh level's. **`R` and the overlay's Reload restart** the level from its spawn and forget its checkpoint.
 - **Reset progress** (top-right) removes the key and reloads the first level from its spawn.
 

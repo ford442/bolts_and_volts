@@ -137,7 +137,8 @@ public:
                     emit(feet, { -event.velocity.x * 0.5f, lift }, 0.2f, 0.05f);
                 }
                 break;
-            case SimEventType::CharacterSwitched: {
+            case SimEventType::CharacterSwitched:
+            case SimEventType::ControlSwapped: {
                 const Vec2 origin = { at.x, at.y - playerSize.y * 0.3f };
                 for (int i = 0; i < 6; ++i) {
                     const float angle = rng.unit() * TAU;
@@ -156,8 +157,19 @@ public:
                     emit(at, { std::cos(angle) * speed, std::sin(angle) * speed }, 0.45f, 0.1f);
                 }
                 break;
+            case SimEventType::Broke:
+            case SimEventType::CatStunned:
+                // Debris (or stars) from the dog's feet: the pound's impact point.
+                for (int i = 0; i < 18; ++i) {
+                    const float angle = rng.unit() * PI;
+                    const float speed = 1.5f + rng.unit() * 3.0f;
+                    skipSpin();
+                    emit(feet, { std::cos(angle) * speed, std::abs(std::sin(angle) * speed) }, 0.55f, 0.13f);
+                }
+                break;
             case SimEventType::PayloadPickedUp:
             case SimEventType::CheckpointReached:
+            case SimEventType::Collected:
             case SimEventType::TerminalUsed: {
                 const Vec2 origin = { at.x, at.y + playerSize.y * 0.5f };
                 for (int i = 0; i < 8; ++i) {
@@ -169,6 +181,11 @@ public:
                 break;
             }
             case SimEventType::GoalReached:
+            case SimEventType::PlatePressed:
+            case SimEventType::DoorOpened:
+            case SimEventType::DoorClosed:
+            case SimEventType::CatNoticed:
+            case SimEventType::DialogueTriggered:
                 break;
         }
     }

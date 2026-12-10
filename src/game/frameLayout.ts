@@ -2,11 +2,14 @@
 
 /**
  * Float layout of the per-frame snapshot written by Game::captureFrame(). Only what moves or changes state is in it:
- * platforms, goals and launchers are static for the life of a loadLevel, so the TypeScript side keeps the arrays it
- * passed in; a moving platform's current centre comes in the movers block, keyed by its platform index.
- * Body order: hazards, payload, terminals (ENTITY_STRIDE), movers (MOVER_STRIDE), particles (PARTICLE_STRIDE).
+ * platforms, goals, launchers and dialogue boxes are static for the life of a loadLevel, so the TypeScript side keeps
+ * the arrays it passed in; a moving platform's current centre comes in the movers block, keyed by its platform index,
+ * and a broken breakable's index in the broken block. Body order: hazards, payload, terminals, doors, plates, crates,
+ * collectibles (ENTITY_STRIDE), movers (MOVER_STRIDE), broken (BROKEN_STRIDE), cats (CAT_STRIDE), partner
+ * (DOG_STRIDE), particles (PARTICLE_STRIDE).
  */
 export const FRAME = {
+  /** the active dog (the one the keys drive) */
   PLAYER_X: 0,
   PLAYER_Y: 1,
   PLAYER_W: 2,
@@ -24,6 +27,9 @@ export const FRAME = {
   ABILITY_STATE: 10,
   /** 0..1 */
   ABILITY_COOLDOWN: 11,
+  /** broken breakable platforms */
+  BROKEN_COUNT: 12,
+  CRATE_COUNT: 13,
   PARTICLE_COUNT: 14,
   HAZARD_COUNT: 15,
   /** 0 or 1 */
@@ -31,12 +37,28 @@ export const FRAME = {
   TERMINAL_COUNT: 17,
   /** moving platforms */
   MOVER_COUNT: 18,
-  /** slots 12-13 and 19 are reserved and written as 0 */
-  HEADER_SIZE: 20,
-  /** hazards, payload, terminals: x, y, w, h, flag (hazard enabled / payload carried / terminal used) */
+  /** 0, or 1 on a two-dog level: the dog the keys are not driving */
+  PARTNER_COUNT: 19,
+  DOOR_COUNT: 20,
+  PLATE_COUNT: 21,
+  CAT_COUNT: 22,
+  COLLECTIBLE_COUNT: 23,
+  /** fixed ticks since the level loaded (stops at the goal) */
+  MISSION_TICKS: 24,
+  MISSION_RESPAWNS: 25,
+  MISSION_COLLECTED: 26,
+  /** slot 27 is reserved and written as 0 */
+  HEADER_SIZE: 28,
+  /** hazards, payload, terminals, doors, plates, crates, collectibles: x, y, w, h, flag (hazard enabled / payload carried / terminal used / door open / plate pressed / crate broken / collectible collected) */
   ENTITY_STRIDE: 5,
-  /** after the terminals: platform index (into the level's platforms), x, y (current centre) */
+  /** after the collectibles: platform index (into the level's platforms), x, y (current centre) */
   MOVER_STRIDE: 3,
+  /** after the movers: platform index (into the level's platforms) of a broken breakable */
+  BROKEN_STRIDE: 1,
+  /** after the broken platforms: x, y, w, h, CatState as an int, facing left (0 or 1) */
+  CAT_STRIDE: 6,
+  /** the partner, after the cats: x, y, w, h, anim state, anim frame, facing left, character, ability state */
+  DOG_STRIDE: 9,
   /** last: x, y, size, life / maxLife */
   PARTICLE_STRIDE: 4,
 } as const;

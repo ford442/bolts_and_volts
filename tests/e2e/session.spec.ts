@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { PROGRESS_KEY } from '../../src/game/session';
+import { LEGACY_PROGRESS_KEY_V1, PROGRESS_KEY } from '../../src/game/session';
 import { routeWasmStub } from './wasmStub';
 
 // a -> b ends the route; c names a level that is not in the manifest.
@@ -106,4 +106,70 @@ test('finished levels and the active checkpoint survive a reload; Reset progress
   await page.reload();
   await onLevel(page, 'a');
   expect(await page.evaluate(() => window.__stub.restored)).toEqual([]);
+});
+
+test('the complete screen shows the run, and marks what beat the best kept with progress', async ({ page }) => {
+  await open(page);
+  const run = { ticks: 60 * 75 + 30, respawns: 2, collected: 1, collectibles: 3 };
+  await page.evaluate((results) => window.__stub.completeLevel(results), run);
+  await expect(page.getByTestId('result-time')).toContainText('1:15.50');
+  await expect(page.getByTestId('result-respawns')).toContainText('2');
+  await expect(page.getByTestId('result-collected')).toContainText('1 / 3');
+  await expect(page.getByTestId('mission-results')).not.toContainText('best');
+
+  await page.getByTestId('complete-reload').click();
+  await expect(page.getByTestId('level-complete')).toHaveCount(0);
+  await page.evaluate((results) => window.__stub.completeLevel(results), { ...run, ticks: 600, respawns: 3 });
+  await expect(page.getByTestId('result-time')).toContainText('new best!');
+  await expect(page.getByTestId('result-respawns')).toContainText('best 2');
+  await expect(page.getByTestId('result-collected')).toContainText('best 1 / 3');
+  const saved = await page.evaluate((key) => JSON.parse(window.localStorage.getItem(key) ?? '{}'), PROGRESS_KEY);
+  expect(saved.bests.a).toEqual({ ticks: 600, respawns: 2, collected: 1, collectibles: 3 });
+
+  // A level with no collectibles shows no collectibles row.
+  await page.getByTestId('complete-reload').click();
+  await page.evaluate(() => window.__stub.completeLevel({ ticks: 60, respawns: 0, collected: 0, collectibles: 0 }));
+  await expect(page.getByTestId('result-time')).toBeVisible();
+  await expect(page.getByTestId('result-collected')).toHaveCount(0);
+});
+
+test('v1 progress is migrated to the v2 key on boot', async ({ page }) => {
+  await routeWasmStub(page, { levelName: 'Session Level' }, { manifest: MANIFEST });
+  await page.addInitScript((key) => {
+    if (!window.sessionStorage.getItem('seeded')) {
+      window.sessionStorage.setItem('seeded', '1');
+      window.localStorage.setItem(key, JSON.stringify({ completed: ['a'], checkpoints: { b: 1 } }));
+    }
+  }, LEGACY_PROGRESS_KEY_V1);
+  await page.goto('/');
+  await onLevel(page, 'b');
+  await expect(page.getByTestId('reset-progress')).toHaveText('Reset progress (1/3)');
+  expect(await page.evaluate(() => window.__stub.restored)).toEqual([1]);
+  const stored = await page.evaluate(([v1, v2]) => [window.localStorage.getItem(v1), window.localStorage.getItem(v2)], [LEGACY_PROGRESS_KEY_V1, PROGRESS_KEY]);
+  expect(stored[0]).toBeNull();
+  expect(JSON.parse(stored[1] ?? '{}')).toEqual({ completed: ['a'], checkpoints: { b: 1 }, bests: {} });
+});
+
+test('a dialogue box shows its line until its timer runs out, and a level load clears it', async ({ page }) => {
+  await routeWasmStub(page, {
+    levelName: 'Talky',
+    dialogue: [{ position: { x: 0, y: 0 }, size: { x: 1, y: 1 }, text: 'Pound it. Gently.', speaker: 'Volts' }],
+  }, { manifest: MANIFEST });
+  await page.clock.install();
+  await page.goto('/');
+  await onLevel(page, 'a');
+  await page.evaluate(() => window.__stub.triggerDialogue(0));
+  await expect(page.getByTestId('dialogue')).toHaveText('Volts: Pound it. Gently.');
+  await page.clock.runFor(2000);
+  await expect(page.getByTestId('dialogue')).toBeVisible();
+  await page.clock.runFor(2000);
+  await expect(page.getByTestId('dialogue')).toHaveCount(0);
+
+  await page.evaluate(() => window.__stub.triggerDialogue(5)); // no such box: nothing shown
+  await expect(page.getByTestId('dialogue')).toHaveCount(0);
+  await page.evaluate(() => window.__stub.triggerDialogue(0));
+  await expect(page.getByTestId('dialogue')).toBeVisible();
+  await page.getByRole('combobox').selectOption('b');
+  await onLevel(page, 'b');
+  await expect(page.getByTestId('dialogue')).toHaveCount(0);
 });

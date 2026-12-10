@@ -17,6 +17,8 @@ import {
   startingLevel,
   withCheckpoint,
   withCompleted,
+  type LevelBest,
+  type MissionResult,
   type Progress,
   type SessionPhase,
 } from '../game/session';
@@ -27,7 +29,7 @@ import { assetUrl } from '../lib/assetUrl';
 import type { AuthoringOverlay } from '../lib/authoring';
 import { observeCanvasSize, type CanvasSize } from '../lib/canvasSize';
 import { formatCullStats } from '../lib/culling';
-import { DEFAULT_PLATFORMS } from '../lib/levelData';
+import { DEFAULT_PLATFORMS, type DialogueLine } from '../lib/levelData';
 import { DEFAULT_LEVELS, normalizeLevelManifest, type LevelManifestEntry } from '../lib/levelManifest';
 import type { LevelIssueSummary } from '../lib/levelValidator';
 import { loadWasmModule, type Game } from '../wasm/loader';
@@ -64,6 +66,12 @@ export type GameRuntimeOptions = {
   cullDebug: () => boolean;
 };
 
+/** The finished run the complete screen shows, with the level's best after it was merged in. */
+export type CompletedRun = { run: MissionResult; best: LevelBest; previous: LevelBest | null };
+
+/** The line on screen; `key` changes with every trigger, so the same line twice restarts its timer. */
+export type ShownDialogue = DialogueLine & { key: number };
+
 export type GameRuntimeState = {
   boot: BootState;
   audioStatus: AudioStatus;
@@ -74,6 +82,9 @@ export type GameRuntimeState = {
   issues: LevelIssueSummary | null;
   finishedCount: number;
   volume: number;
+  /** Set when a level is finished, cleared by the next load. */
+  completedRun: CompletedRun | null;
+  dialogue: ShownDialogue | null;
 };
 
 /** Stable for the component's lifetime; each call acts on whatever runtime is live (nothing before boot). */
@@ -91,6 +102,8 @@ export type GameRuntimeControls = {
   setVolume(volume: number): void;
   /** Browsers start audio suspended until a user gesture: every keydown offers one. */
   resumeAudio(): void;
+  /** The dialogue overlay timed out. */
+  dismissDialogue(): void;
 };
 
 /**
@@ -118,6 +131,8 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
   const [issues, setIssues] = useState<LevelIssueSummary | null>(null);
   const [finishedCount, setFinishedCount] = useState(0);
   const [volume, setVolumeState] = useState(INITIAL_VOLUME);
+  const [completedRun, setCompletedRun] = useState<CompletedRun | null>(null);
+  const [dialogue, setDialogue] = useState<ShownDialogue | null>(null);
 
   // What the controls and the game's callbacks read. The pause flag is never React state per frame: `phase` only
   // mirrors it for the overlays, on the rare transitions.
@@ -135,6 +150,9 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
     // level's fetch is still in flight.
     simLevelId: DEFAULT_LEVELS[0].id,
     volume: INITIAL_VOLUME,
+    // The dialogue lines of the level the simulation holds.
+    dialogueLines: [] as DialogueLine[],
+    dialogueKey: 0,
   });
 
   const controlsRef = useRef<GameRuntimeControls | null>(null);
@@ -168,6 +186,7 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
         l.audio?.setVolume(value);
       },
       resumeAudio: () => l.audio?.resumeContext(),
+      dismissDialogue: () => setDialogue(null),
     };
   }
 
@@ -209,9 +228,13 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
         l.progress = progress;
         saveProgress(storage, progress);
       };
-      liveGame.setLevelCompleteCallback(() => {
+      liveGame.setLevelCompleteCallback((results) => {
         const levelId = l.simLevelId;
-        remember(withCompleted(l.progress, levelId));
+        const run: MissionResult = { ...results };
+        const previous = l.progress.bests[levelId] ?? null;
+        remember(withCompleted(l.progress, levelId, run));
+        setCompletedRun({ run, best: l.progress.bests[levelId], previous });
+        setDialogue(null);
         setFinishedCount(completedCount(l.levels, l.progress));
         const route = resolveNextLevel(l.levels, levelId);
         if (route.kind === 'end' && route.reason === 'unknown-next') {
@@ -220,6 +243,11 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
         setPhase(l.pause.complete());
       });
       liveGame.setCheckpointCallback((index) => remember(withCheckpoint(l.progress, l.simLevelId, index)));
+      // Fires once per box per load (the sim's rule); only this, never a frame, touches React state.
+      liveGame.setDialogueCallback((index) => {
+        const line = l.dialogueLines[index];
+        if (line) setDialogue({ ...line, key: ++l.dialogueKey });
+      });
 
       // Handles webglcontextlost/restored itself: the loop below pauses on loss and resumes once textures are back.
       const liveRenderer = new Renderer(canvas, vertexShaderSource, fragmentShaderSource, backgroundVertexSource, backgroundFragmentSource);
@@ -264,7 +292,14 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
           l.currentLevelId = levelId;
           setCurrentLevelId(levelId);
         },
-        onSimLevel: (levelId) => { l.simLevelId = levelId; },
+        onSimLevel: (levelId) => {
+          l.simLevelId = levelId;
+          setCompletedRun(null);
+        },
+        onDialogue: (lines) => {
+          l.dialogueLines = lines;
+          setDialogue(null);
+        },
         onIssues: setIssues,
         onMetadata: setMetadata,
       });
@@ -324,7 +359,7 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
   }, []);
 
   return {
-    state: { boot, audioStatus, phase, levels, currentLevelId, metadata, issues, finishedCount, volume },
+    state: { boot, audioStatus, phase, levels, currentLevelId, metadata, issues, finishedCount, volume, completedRun, dialogue },
     controls: controlsRef.current,
   };
 };

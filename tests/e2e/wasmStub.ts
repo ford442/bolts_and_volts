@@ -12,8 +12,11 @@ export type StubHooks = {
   input: { left: boolean; right: boolean; jump: boolean; abilityKey: boolean } | null;
   /** `name` of each level passed to `loadLevel`, in order (the simulation always holds the last one). */
   loaded: (string | undefined)[];
-  completeLevel: () => void;
+  /** Fire the level-complete callback with these mission results (zeros by default). */
+  completeLevel: (results?: { ticks: number; respawns: number; collected: number; collectibles: number }) => void;
   reachCheckpoint: (index: number) => void;
+  /** Fire the dialogue callback for box `index` (lines come from the level JSON's `dialogue`). */
+  triggerDialogue: (index: number) => void;
 };
 declare global {
   interface Window { __stub: StubHooks }
@@ -29,6 +32,8 @@ export type StubScene = {
   camera?: V;
   platforms?: Box[];
   goals?: Box[];
+  /** The level's dialogue boxes (`text`, optional `speaker`). */
+  dialogue?: (Box & { text: string; speaker?: string })[];
   /** Starting character (0 = Bolts, 1 = Volts); `switchCharacter()` toggles it. */
   character?: number;
   /** `AbilityState` (0 ready, 1 active, 2 cooldown) and the cooldown fraction reported in the snapshot. */
@@ -51,6 +56,7 @@ export const wasmStubSource = (scene: StubScene): string => `
   // Test hooks on the page: tick counts, and a way to fire what the real simulation would report.
   let onComplete = null;
   let onCheckpoint = null;
+  let onDialogue = null;
   let loadedName;
   const stub = globalThis.__stub = {
     updates: 0,
@@ -58,8 +64,9 @@ export const wasmStubSource = (scene: StubScene): string => `
     switches: 0,
     input: null,
     loaded: [],
-    completeLevel: () => onComplete && onComplete(),
+    completeLevel: (results) => onComplete && onComplete(results ?? { ticks: 0, respawns: 0, collected: 0, collectibles: 0 }),
     reachCheckpoint: (index) => onCheckpoint && onCheckpoint(index),
+    triggerDialogue: (index) => onDialogue && onDialogue(index),
   };
   class Game {
     update() { stub.updates++; }
@@ -83,6 +90,8 @@ export const wasmStubSource = (scene: StubScene): string => `
     loadLevel(level) { loadedName = level.name; stub.loaded.push(level.name); }
     setLevelCompleteCallback(cb) { onComplete = cb; }
     setCheckpointCallback(cb) { onCheckpoint = cb; }
+    setDialogueCallback(cb) { onDialogue = cb; }
+    getResults() { return { ticks: 0, respawns: 0, collected: 0, collectibles: 0 }; }
     restoreCheckpoint(index) { stub.restored.push(index); return true; }
     switchCharacter() { stub.switches++; scene.character = scene.character === 0 ? 1 : 0; }
     delete() {}
@@ -99,6 +108,7 @@ export const stubLevel = (scene: StubScene) => ({
   name: scene.levelName,
   platforms: scene.platforms ?? DEFAULT_PLATFORMS,
   goals: scene.goals ?? [],
+  ...(scene.dialogue ? { dialogue: scene.dialogue } : {}),
 });
 
 export type StubRoutes = {

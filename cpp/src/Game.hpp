@@ -13,8 +13,9 @@
 
 // Typed `val`s: main.cpp registers a TypeScript type for each, so the generated src/wasm/main.d.ts is precise.
 EMSCRIPTEN_DECLARE_VAL_TYPE(SoundCallback);          // (soundName: string) => void
-EMSCRIPTEN_DECLARE_VAL_TYPE(LevelCompleteCallback);  // () => void
+EMSCRIPTEN_DECLARE_VAL_TYPE(LevelCompleteCallback);  // (results: MissionResults) => void
 EMSCRIPTEN_DECLARE_VAL_TYPE(CheckpointCallback);     // (index: number) => void
+EMSCRIPTEN_DECLARE_VAL_TYPE(DialogueCallback);       // (index: number) => void
 EMSCRIPTEN_DECLARE_VAL_TYPE(LevelValue);             // CoreLevel (src/lib/levelSchema.ts), already normalized
 
 // embind adapter around Simulation (cpp/src/sim): parses level values into a LevelSpec, forwards input and fixed
@@ -32,6 +33,10 @@ public:
     void setCheckpointCallback(CheckpointCallback callback);
     // Re-apply a saved checkpoint after loadLevel (which always resets to the spawn). False: no such checkpoint.
     bool restoreCheckpoint(int index);
+    // Called with the box's index the first time the driven dog enters a dialogue box (once per level load).
+    void setDialogueCallback(DialogueCallback callback);
+    // The run so far (frozen once a goal is reached); the level-complete callback also receives it.
+    MissionResults getResults() const;
     std::string getLevelName() const;
     std::string getLevelDescription() const;
 
@@ -40,8 +45,8 @@ public:
     int captureFrame();
     uintptr_t framePtr() const;
 
-    // Bolts <-> Volts (the C hotkey). The ability itself is the abilityKey of handleInput; character, ability state and
-    // cooldown reach JS in the snapshot.
+    // The C hotkey: Bolts <-> Volts, or on a two-dog level, control to the other dog. The ability itself is the
+    // abilityKey of handleInput; character, ability state and cooldown reach JS in the snapshot.
     void switchCharacter();
 
 private:
@@ -54,6 +59,7 @@ private:
     emscripten::val soundCallback = emscripten::val::null();
     emscripten::val levelCompleteCallback = emscripten::val::null();
     emscripten::val checkpointCallback = emscripten::val::null();
+    emscripten::val dialogueCallback = emscripten::val::null();
     std::string levelName = "test-1";
     std::string levelDescription;
     std::vector<float> frameBuffer;

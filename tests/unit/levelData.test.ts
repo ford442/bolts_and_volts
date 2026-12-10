@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_PLATFORMS, normalizeLevelData } from '../../src/lib/levelData';
+import { DEFAULT_PLATFORMS, legacyHazardId, normalizeLevelData } from '../../src/lib/levelData';
 
 const base = {
   spawn: { x: 0, y: -1 },
@@ -48,14 +48,33 @@ describe('normalizeLevelData — courier entities', () => {
         { position: { x: 3, y: -1 }, size: { x: 0.4, y: 2 } },
       ],
       payload: { position: { x: 2, y: -0.2 }, size: { x: 0.4, y: 0.4 }, label: 'box' },
-      terminals: [{ position: { x: 12, y: 1 }, size: { x: 0.6, y: 0.8 }, disablesHazard: 1 }],
+      terminals: [{ position: { x: 12, y: 1 }, size: { x: 0.6, y: 0.8 }, target: 'gate' }],
     });
     expect(coreLevel.hazards).toEqual([
       { position: { x: 8, y: -1 }, size: { x: 0.8, y: 0.6 }, patrol: { x0: 6, x1: 10, speed: 1.5 } },
       { position: { x: 3, y: -1 }, size: { x: 0.4, y: 2 } },
     ]);
     expect(coreLevel.payload).toEqual({ position: { x: 2, y: -0.2 }, size: { x: 0.4, y: 0.4 } });
-    expect(coreLevel.terminals).toEqual([{ position: { x: 12, y: 1 }, size: { x: 0.6, y: 0.8 }, disablesHazard: 1 }]);
+    expect(coreLevel.terminals).toEqual([{ position: { x: 12, y: 1 }, size: { x: 0.6, y: 0.8 }, target: 'gate' }]);
+  });
+
+  it('turns a legacy disablesHazard index into a target id, naming the hazard when it has no id', () => {
+    const { coreLevel } = normalizeLevelData({
+      ...base,
+      hazards: [
+        { position: { x: 1, y: 'a' }, size: { x: 1, y: 1 } }, // dropped: the indices count kept hazards
+        { position: { x: 3, y: -1 }, size: { x: 0.4, y: 2 } },
+        { id: 'laser', position: { x: 5, y: -1 }, size: { x: 0.4, y: 2 } },
+      ],
+      terminals: [
+        { position: { x: 0, y: 0 }, size: { x: 1, y: 1 }, disablesHazard: 0 },
+        { position: { x: 0, y: 0 }, size: { x: 1, y: 1 }, disablesHazard: 1 },
+        { position: { x: 0, y: 0 }, size: { x: 1, y: 1 }, disablesHazard: 5 },
+        { position: { x: 0, y: 0 }, size: { x: 1, y: 1 }, disablesHazard: 0, target: 'laser' },
+      ],
+    });
+    expect(coreLevel.hazards?.map((hazard) => hazard.id)).toEqual([legacyHazardId(0), 'laser']);
+    expect(coreLevel.terminals?.map((terminal) => terminal.target)).toEqual([legacyHazardId(0), 'laser', undefined, 'laser']);
   });
 
   it('drops what C++ could not use, leniently', () => {
@@ -69,15 +88,20 @@ describe('normalizeLevelData — courier entities', () => {
       payload: { position: { x: 0, y: 0 } },
       terminals: [
         { position: { x: 0, y: 0 }, size: { x: 1, y: 1 }, disablesHazard: -1 },
-        { position: { x: 0, y: 0 }, size: { x: 1, y: 1 }, disablesHazard: 0.5 },
-        { position: { x: 0, y: 0 }, size: { x: 1, y: 1 } },
+        { position: { x: 0, y: 0 }, size: { x: 1, y: 1 }, target: 7 },
+        { position: { x: 0, y: 0 } },
         { position: { x: 4, y: 0 }, size: { x: 1, y: 1 }, disablesHazard: 0 },
       ],
     });
-    // The bad entry is gone, so the static hazard is index 0, which is what the surviving terminal targets.
-    expect(coreLevel.hazards).toEqual([{ position: { x: 2, y: 0 }, size: { x: 1, y: 1 } }]);
+    // The bad entry is gone, so the static hazard is index 0, which is what the last terminal targets. A terminal
+    // with a bad target is kept and targets nothing; one without a size is dropped.
+    expect(coreLevel.hazards).toEqual([{ id: legacyHazardId(0), position: { x: 2, y: 0 }, size: { x: 1, y: 1 } }]);
     expect(coreLevel.payload).toBeUndefined();
-    expect(coreLevel.terminals).toEqual([{ position: { x: 4, y: 0 }, size: { x: 1, y: 1 }, disablesHazard: 0 }]);
+    expect(coreLevel.terminals).toEqual([
+      { position: { x: 0, y: 0 }, size: { x: 1, y: 1 } },
+      { position: { x: 0, y: 0 }, size: { x: 1, y: 1 } },
+      { position: { x: 4, y: 0 }, size: { x: 1, y: 1 }, target: legacyHazardId(0) },
+    ]);
   });
 
   it('leaves the existing levels without any of the new keys', () => {
@@ -93,7 +117,8 @@ describe('normalizeLevelData — courier entities', () => {
     const { coreLevel } = normalizeLevelData(JSON.parse(readFileSync('public/levels/courier-1.json', 'utf8')));
     expect(coreLevel.hazards).toHaveLength(3);
     expect(coreLevel.payload).toBeDefined();
-    expect(coreLevel.terminals).toEqual([expect.objectContaining({ disablesHazard: 1 })]);
+    expect(coreLevel.terminals).toEqual([expect.objectContaining({ target: 'laser-gate' })]);
+    expect(coreLevel.hazards?.[1]).toMatchObject({ id: 'laser-gate' });
     expect(coreLevel.hazards?.[1].patrol).toBeUndefined(); // the gate the terminal opens is the static one
   });
 });

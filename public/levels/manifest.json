@@ -35,8 +35,24 @@
     {
       "id": "courier-2",
       "file": "courier-2.json",
+      "next": "courier-3",
       "name": "Courier Run - Service Route",
       "description": "Jump up through a hatch, ride a tram over the live rail, and launch up to the drop-off.",
+      "author": "Core Team"
+    },
+    {
+      "id": "courier-3",
+      "file": "courier-3.json",
+      "next": "courier-4",
+      "name": "Courier Run - Demolition Permit",
+      "description": "Pound through a cracked floor, let a crate hold a door, and stun a tunnel cat.",
+      "author": "Core Team"
+    },
+    {
+      "id": "courier-4",
+      "file": "courier-4.json",
+      "name": "Courier Run - Two-Dog Job",
+      "description": "Both dogs: Bolts holds the plate, Volts hovers to the terminal, Bolts handles the cat.",
       "author": "Core Team"
     }
   ]

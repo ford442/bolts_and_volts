@@ -53,7 +53,7 @@ const ControlsPanel = (props: Props) => {
         </div>
       )}
       <div className="game-help">
-        Esc: pause • 1-9: switch map • R: restart map • C: switch dog • E: ability<br />G: grid (Shift+G: spacing) • H: authoring mode (P: copy platform) • K: cull debug
+        Esc: pause • 1-9: switch map • R: restart map • C: switch dog (two-dog levels: swap control) • E: ability<br />G: grid (Shift+G: spacing) • H: authoring mode (P: copy platform) • K: cull debug
       </div>
     </div>
   );
