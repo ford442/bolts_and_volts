@@ -1,0 +1,46 @@
+{
+  "$schema": "./level.schema.json",
+  "name": "Courier Run - Demolition Permit",
+  "description": "As Bolts (C to switch): ground-pound through the cracked floor so the crate drops onto the plate and holds the tunnel door open, then let the tunnel cat pounce at the doorway and pound beside it while it recovers to stun it. Pounding the crate breaks it: R restarts.",
+  "author": "Core Team",
+  "spawn": { "x": 0.0, "y": 0.4 },
+  "bounds": { "min": { "x": -2.4, "y": -4.4 }, "max": { "x": 20.6, "y": 6.0 } },
+  "camera": { "followY": true, "verticalDeadzone": 0.8, "lookAheadY": 0.6 },
+  "platforms": [
+    { "position": { "x": 2.0, "y": -0.2 }, "size": { "x": 8.0, "y": 0.4 }, "label": "upper-floor" },
+    { "position": { "x": 7.0, "y": -0.2 }, "size": { "x": 2.0, "y": 0.4 }, "breakable": true, "label": "cracked-floor" },
+    { "position": { "x": -2.2, "y": 0.8 }, "size": { "x": 0.4, "y": 10.4 }, "label": "left-wall" },
+    { "position": { "x": 8.2, "y": 1.65 }, "size": { "x": 0.4, "y": 8.7 }, "label": "upper-right-wall" },
+    { "position": { "x": 9.0, "y": -4.2 }, "size": { "x": 22.4, "y": 0.4 }, "label": "lower-floor" },
+    { "position": { "x": 14.3, "y": -2.5 }, "size": { "x": 11.8, "y": 0.4 }, "label": "tunnel-ceiling" },
+    { "position": { "x": 20.4, "y": -1.9 }, "size": { "x": 0.4, "y": 5.0 }, "label": "right-wall" }
+  ],
+  "crates": [
+    { "position": { "x": 7.5, "y": 0.2 }, "size": { "x": 1.0, "y": 0.4 }, "label": "crate" }
+  ],
+  "plates": [
+    { "position": { "x": 7.5, "y": -3.9 }, "size": { "x": 1.0, "y": 0.2 }, "target": "tunnel-door", "label": "door-plate" }
+  ],
+  "doors": [
+    { "id": "tunnel-door", "position": { "x": 11.0, "y": -3.35 }, "size": { "x": 0.4, "y": 1.3 } }
+  ],
+  "cats": [
+    { "position": { "x": 16.0, "y": -3.75 }, "size": { "x": 0.75, "y": 0.5 }, "patrol": { "x0": 13.0, "x1": 18.5, "speed": 1.2 }, "label": "tunnel-cat" }
+  ],
+  "checkpoints": [
+    { "position": { "x": 3.0, "y": -3.5 }, "size": { "x": 1.0, "y": 1.0 }, "label": "lower-room" }
+  ],
+  "collectibles": [
+    { "position": { "x": 3.0, "y": 1.4 }, "size": { "x": 0.5, "y": 0.5 }, "label": "over-the-desk" },
+    { "position": { "x": -1.4, "y": -3.6 }, "size": { "x": 0.5, "y": 0.5 }, "label": "lower-corner" },
+    { "position": { "x": 17.5, "y": -3.6 }, "size": { "x": 0.5, "y": 0.5 }, "label": "behind-the-cat" }
+  ],
+  "dialogue": [
+    { "position": { "x": 0.5, "y": 0.6 }, "size": { "x": 2.0, "y": 1.2 }, "speaker": "Volts", "text": "That floor is cracked. Whatever you do, don't ground-pound it. (That was a hint. E, Bolts.)" },
+    { "position": { "x": 9.6, "y": -3.4 }, "size": { "x": 1.0, "y": 1.2 }, "speaker": "Volts", "text": "A crate holding the door open. Very secure. Very professional." },
+    { "position": { "x": 12.0, "y": -3.4 }, "size": { "x": 1.0, "y": 1.2 }, "speaker": "Bolts", "text": "A cat. In a tunnel. Let it pounce at the doorway, then pound while it shakes it off. Touch it and I nap." }
+  ],
+  "goals": [
+    { "position": { "x": 19.6, "y": -3.5 }, "size": { "x": 0.8, "y": 1.0 } }
+  ]
+}

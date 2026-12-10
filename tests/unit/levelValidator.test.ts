@@ -17,7 +17,7 @@ const validLevel = () => ({
 const paths = (level: unknown) => validateLevel(level).map((i) => `${i.severity}:${i.path}`);
 
 describe('validateLevel — shipped levels', () => {
-  for (const name of ['test-1', 'demo-decor', 'demo-pano', 'courier-1', 'courier-2']) {
+  for (const name of ['test-1', 'demo-decor', 'demo-pano', 'courier-1', 'courier-2', 'courier-3', 'courier-4']) {
     it(`${name}.json has no issues`, () => {
       const json = JSON.parse(readFileSync(`public/levels/${name}.json`, 'utf8'));
       expect(validateLevel(json)).toEqual([]);
