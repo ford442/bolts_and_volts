@@ -43,13 +43,36 @@ float cooldownFor(CharacterType character) {
 
 void Simulation::loadLevel(const LevelSpec& level) {
     platforms_ = level.platforms;
+    levelPlatformCount_ = platforms_.size();
     buildMovers();
+    // Before doors and crates join the list: the kill plane comes from the level's own platforms.
+    killY_ = deriveKillY(level, platforms_, movers_);
+
+    // Doors, then crates, are platforms too (so every resolve sees them), after the level's own. Crates fall, so like
+    // movers they stay out of the grid and are merged into each query by index.
+    doors_ = level.doors;
+    for (Door& door : doors_) {
+        door.open = false;
+        platforms_.push_back({door.position, door.size});
+    }
+    crates_.clear();
+    for (const Crate& crate : level.crates) {
+        Platform box{crate.position, crate.size};
+        box.breakable = true;
+        crates_.push_back({static_cast<int>(platforms_.size()), 0.0f});
+        moverIndices_.push_back(static_cast<int>(platforms_.size()));
+        platforms_.push_back(box);
+    }
+    platformOff_.assign(platforms_.size(), false);
+    std::vector<bool> dynamic(platforms_.size(), false);
+    for (const int index : moverIndices_) dynamic[static_cast<std::size_t>(index)] = true;
+    platformGrid_.build(platforms_, dynamic);
+
     goals_ = level.goals;
     goalReached_.assign(goals_.size(), false);
     checkpoints_ = level.checkpoints;
     activeCheckpoint_ = -1;
     bounds_ = level.bounds;
-    killY_ = deriveKillY(level, platforms_, movers_);
     cameraTuning_ = level.camera;
     cameraTuning_.verticalDeadzone = std::max(0.0f, cameraTuning_.verticalDeadzone);
 
@@ -63,12 +86,32 @@ void Simulation::loadLevel(const LevelSpec& level) {
     }
 
     resetCourier(level);
+    resetSignals(level);
+    resetCats(level);
     launchers_ = level.launchers;
+    collectibles_ = level.collectibles;
+    for (Collectible& collectible : collectibles_) collectible.collected = false;
+    dialogue_ = level.dialogue;
+    dialogueFired_.assign(dialogue_.size(), false);
+    results_ = MissionResults{};
+    results_.collectibles = static_cast<int>(collectibles_.size());
+    completed_ = false;
+    payloadCarrier_ = 0;
 
-    // The dog the keys drove keeps its body (a spawn-less level leaves it where it is) and its character.
+    // One dog: the dog the keys drove keeps its body (a spawn-less level leaves it where it is) and its character.
+    // Two: Bolts at the spawn, Volts at the partner spawn, keys on Bolts.
     Dog dog = std::move(dogs_[active_]);
     dogs_.assign(1, std::move(dog));
     active_ = 0;
+    if (level.partner) {
+        Dog volts;
+        volts.character = CharacterType::Volts;
+        volts.body.position = *level.partner;
+        dogs_[0].character = CharacterType::Bolts;
+        dogs_[0].body.velocity = {0.0f, 0.0f};
+        dogs_[0].targetVelocityX = 0.0f;
+        dogs_.push_back(std::move(volts));
+    }
     if (level.spawn) {
         dogs_[0].body.position = *level.spawn;
         dogs_[0].body.velocity = {0.0f, 0.0f};
@@ -161,13 +204,16 @@ void Simulation::update(float deltaTime) {
         moveHorizontal(dog, dt);
     }
     moveMovers(dt);
+    moveCrates(dt);
     for (std::size_t i = 0; i < dogs_.size(); ++i) {
         updateLaunchers(dogs_[i]);
         updateGroundState(dogs_[i], wasGrounded[i], dt);
     }
     moveHazards(dt);
+    updateCats(dt);
     for (Dog& dog : dogs_) {
-        if (touchingHazard(dog)) {
+        stunTouchedCats(dog);
+        if (touchingHazard(dog) || touchingCat(dog)) {
             respawn(dog);
         } else if (fellOutOfLevel(dog)) {
             respawn(dog);
@@ -175,11 +221,16 @@ void Simulation::update(float deltaTime) {
             if (&dog == &activeDog()) snapCamera();
         }
         updateCheckpoints(dog);
+        updateCollectibles(dog);
+        updateDialogue(dog);
         updatePayload(dog);
     }
+    updatePlates();
+    refreshSignals();
     for (Dog& dog : dogs_) updateAnimation(dog, dt);
     updateCamera(dt);
     checkGoals();
+    if (!completed_) ++results_.ticks;
 }
 
 void Simulation::useAbility() {
@@ -208,6 +259,17 @@ void Simulation::useAbility(Dog& dog) {
 }
 
 void Simulation::switchCharacter() {
+    if (dogs_.size() > 1) {
+        // Tag team: the dog left behind gets no more input (a jump still buffered is dropped; momentum it has keeps
+        // going and bleeds off as if its keys were released).
+        Dog& left = driven();
+        left.targetVelocityX = 0.0f;
+        left.jumpBuffered = false;
+        left.jumpBufferTimer = 0.0f;
+        active_ = (active_ + 1) % dogs_.size();
+        emit(driven(), SimEventType::ControlSwapped);
+        return;
+    }
     Dog& dog = driven();
     dog.character = (dog.character == CharacterType::Bolts) ? CharacterType::Volts : CharacterType::Bolts;
     dog.abilityState = AbilityState::Ready;
@@ -366,7 +428,10 @@ void Simulation::updateGroundState(Dog& dog, bool wasGrounded, float dt) {
     if (justLanded) emit(dog, SimEventType::Landed);
     // Both abilities end on the ground; a pound still active when it lands is an impact.
     if (dog.abilityState == AbilityState::Active) {
-        if (justLanded && dog.character == CharacterType::Bolts) emit(dog, SimEventType::PoundImpact);
+        if (justLanded && dog.character == CharacterType::Bolts) {
+            emit(dog, SimEventType::PoundImpact);
+            stunCatsNear(dog);
+        }
         startCooldown(dog);
     }
 }
@@ -431,17 +496,20 @@ void Simulation::startCooldown(Dog& dog) {
     dog.abilityCooldownTimer = cooldownFor(dog.character);
 }
 
-// Back to its respawn point (its spawn, or the latest checkpoint), at rest, with the payload on its pad. Hazards,
-// terminals, goals, movers and the checkpoint keep their state; only a level load resets those.
+// Back to its respawn point (its spawn, or the latest checkpoint), at rest, with the payload on its pad if it carried
+// it. Hazards, terminals, plates, doors, crates, cats, goals, movers and the checkpoint keep their state; only a level
+// load resets those.
 void Simulation::respawn(Dog& dog) {
     emit(dog, SimEventType::Respawned);  // where it happened
+    ++results_.respawns;
     dog.body.position = dog.respawnPoint;
     dog.body.velocity = {0.0f, 0.0f};
     resetMotion(dog);
     dog.abilityState = AbilityState::Ready;
     dog.abilityActiveTimer = 0.0f;
     dog.abilityCooldownTimer = 0.0f;
-    if (payload_) {
+    // The package goes back to its pad when its carrier is lost (the other dog's respawn leaves it alone).
+    if (payload_ && (!payload_->carried || &dogs_[payloadCarrier_] == &dog)) {
         payload_->position = payload_->origin;
         payload_->carried = false;
     }

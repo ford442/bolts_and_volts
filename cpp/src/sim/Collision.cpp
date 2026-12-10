@@ -29,8 +29,8 @@ void Simulation::moveVertical(Dog& dog, float dt) {
 
 // Call `push(index, platform)` for every platform the body overlaps, in ascending index order, exactly as a walk over
 // platforms_ would: each push moves the body, and later platforms are tested against the moved box. The grid only
-// narrows the walk; movers are not in it, so with `includeMovers` their indices are merged in (a ghosted mover is
-// skipped). After a push the old candidates may miss platforms the moved box now reaches, so query again and carry on
+// narrows the walk; movers and crates are not in it, so with `includeMovers` their indices are merged in. A disabled
+// platform (broken, or an open door) and one ghosted for this dog are skipped. After a push the old candidates may miss platforms the moved box now reaches, so query again and carry on
 // past the index that pushed. `push` returns false when it lets the body through (a one-way it is not landing on);
 // that is not a hit. Returns whether anything was hit.
 template <typename Push>
@@ -48,7 +48,7 @@ bool Simulation::resolvePlatforms(Dog& dog, bool includeMovers, Push push) {
         for (const int index : candidates_) {
             if (index <= tested) continue;
             tested = index;
-            if (dog.moverGhost[static_cast<std::size_t>(index)]) continue;
+            if (platformOff_[static_cast<std::size_t>(index)] || dog.moverGhost[static_cast<std::size_t>(index)]) continue;
             const Platform& platform = platforms_[static_cast<std::size_t>(index)];
             if (!boxesOverlap(body.position, body.size, platform.position, platform.size, CONTACT_EPSILON)) continue;
             if (!push(index, platform)) continue;
@@ -74,7 +74,7 @@ bool Simulation::resolveHorizontal(Dog& dog, bool includeMovers) {
 }
 
 // A solid platform pushes the body back towards the side its centre is on; landing on a top sets grounded and the
-// platform stood on. A one-way only has a top, and only for a body that was at or above it and is not rising: from
+// platform stood on, unless the body is a pounding Bolts and the platform is breakable (it breaks; returns false). A one-way only has a top, and only for a body that was at or above it and is not rising: from
 // anywhere else it lets the body through (returns false).
 bool Simulation::pushOutVertical(Dog& dog, int index, const Platform& platform, float previousBottom) {
     PlayerBody& body = dog.body;
@@ -83,6 +83,11 @@ bool Simulation::pushOutVertical(Dog& dog, int index, const Platform& platform, 
     if (platform.oneWay) {
         const float top = platform.position.y + platform.size.y * 0.5f;
         if (!(body.velocity.y <= 0.0f && previousBottom >= top - CONTACT_EPSILON)) return false;
+    }
+    // A ground pound coming down onto a breakable smashes it and keeps going (it may break several on one fall).
+    if (platform.breakable && above && body.velocity.y <= 0.0f && pounding(dog)) {
+        breakPlatform(dog, index);
+        return false;
     }
     if (above) {
         body.position.y = platform.position.y + reach;
@@ -129,4 +134,18 @@ void Simulation::moveHorizontal(Dog& dog, float dt) {
 
 bool Simulation::overlapsPlatform(const Dog& dog, const Platform& platform) const {
     return boxesOverlap(dog.body.position, dog.body.size, platform.position, platform.size, CONTACT_EPSILON);
+}
+
+bool Simulation::pounding(const Dog& dog) {
+    return dog.character == CharacterType::Bolts && dog.abilityState == AbilityState::Active;
+}
+
+// Gone for the rest of this level load: no resolve, crate fall or footing test sees it again. A dog standing on it
+// falls on its next move.
+void Simulation::breakPlatform(const Dog& dog, int index) {
+    platformOff_[static_cast<std::size_t>(index)] = true;
+    for (CrateBody& crate : crates_) {
+        if (crate.platform == index) crate.velocityY = 0.0f;
+    }
+    emit(dog, SimEventType::Broke, index);
 }
