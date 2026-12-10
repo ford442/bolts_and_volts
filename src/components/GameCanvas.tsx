@@ -5,6 +5,7 @@ import AuthoringReadout from './overlays/AuthoringReadout';
 import BootOverlay from './overlays/BootOverlay';
 import ControlsPanel from './overlays/ControlsPanel';
 import CullReadout from './overlays/CullReadout';
+import DialogueOverlay from './overlays/DialogueOverlay';
 import LevelCompleteOverlay from './overlays/LevelCompleteOverlay';
 import LevelInfoPanel from './overlays/LevelInfoPanel';
 import LevelIssuesBanner from './overlays/LevelIssuesBanner';
@@ -86,12 +87,14 @@ const GameCanvas = () => {
       <div className="game-panel game-level-id">
         level: {state.metadata.id} ({state.currentLevelId})
       </div>
+      {state.dialogue && state.phase === 'playing' && <DialogueOverlay dialogue={state.dialogue} onDone={controls.dismissDialogue} />}
       <BootOverlay boot={state.boot} />
       {state.phase === 'paused' && <PauseOverlay onResume={() => { controls.resume(); focusCanvas(); }} />}
       {state.phase === 'complete' && (
         <LevelCompleteOverlay
           // Where Next leads, and nowhere past the last level (no wrap-around).
           route={resolveNextLevel(state.levels, state.currentLevelId)}
+          completed={state.completedRun}
           onReload={controls.restart}
           onNext={(levelId) => controls.loadLevel(levelId)}
         />

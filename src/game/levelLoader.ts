@@ -1,5 +1,5 @@
 import { assetUrl } from '../lib/assetUrl';
-import { DEFAULT_BACKGROUND_LAYER, isRecord, normalizeLevelData, type BackgroundLayerConfig, type DecorConfig } from '../lib/levelData';
+import { DEFAULT_BACKGROUND_LAYER, isRecord, normalizeLevelData, type BackgroundLayerConfig, type DecorConfig, type DialogueLine } from '../lib/levelData';
 import { resolveLevelEntry, resolveMusicUrl, type LevelManifestEntry } from '../lib/levelManifest';
 import { reportLevelIssues, summarizeLevelIssues, validateLevel, type LevelIssueSummary } from '../lib/levelValidator';
 import type { Game } from '../wasm/loader';
@@ -47,6 +47,8 @@ export type LevelLoaderDeps = {
   onTarget: (levelId: string) => void;
   /** The simulation now holds this level (goals and checkpoints are credited to it). */
   onSimLevel: (levelId: string) => void;
+  /** The level's dialogue lines, index-aligned with the boxes the simulation reports (`setDialogueCallback`). */
+  onDialogue: (lines: DialogueLine[]) => void;
   onIssues: (issues: LevelIssueSummary | null) => void;
   onMetadata: (metadata: LevelMetadata) => void;
   now?: () => number;
@@ -116,6 +118,7 @@ export const createLevelLoader = (deps: LevelLoaderDeps) => {
       const { game, assets } = deps;
       game.loadLevel(coreLevel);
       deps.onSimLevel(target.id);
+      deps.onDialogue(normalized.dialogue);
       deps.playMusic(resolveMusicUrl(target));
       // loadLevel is a pure reset (spawn, nothing reached). Resume a saved checkpoint on top of it, unless this is a
       // restart, or the level no longer has that checkpoint (edited): then forget it.

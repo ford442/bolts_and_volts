@@ -34,8 +34,15 @@ type Rig = {
       character?: number;
     };
     whitePlatforms?: boolean;
-    /** Hazards / payload / terminals, as the scene's `entities` (`{ position, size, flag }` boxes). */
-    entities?: { hazards?: unknown[]; payloads?: unknown[]; terminals?: unknown[] };
+    /** Hazards / payload / terminals / doors / plates / crates / collectibles (`{ position, size, flag }` boxes), cats. */
+    entities?: {
+      hazards?: unknown[]; payloads?: unknown[]; terminals?: unknown[];
+      doors?: unknown[]; plates?: unknown[]; crates?: unknown[]; collectibles?: unknown[]; cats?: unknown[];
+    };
+    /** Indices into `platforms` not to draw (broken breakables). */
+    brokenPlatforms?: number[];
+    /** A second dog, drawn with the player's texture and this tint. */
+    partner?: { position: { x: number; y: number }; tint: [number, number, number, number] };
   }): Frame;
 };
 declare global {
@@ -91,7 +98,18 @@ async function createRig(page: Page) {
       scene.platforms = (opts.platforms ?? []) as never[];
       scene.platformTexture = opts.whitePlatforms ? white : null;
       scene.goals = (opts.goals ?? []) as never[];
-      scene.entities = { hazards: [], payloads: [], terminals: [], ...opts.entities } as never;
+      scene.entities = { ...scene.entities, ...opts.entities } as never;
+      scene.brokenPlatforms = opts.brokenPlatforms ?? [];
+      if (opts.partner) {
+        scene.partners = [{
+          position: opts.partner.position,
+          size: { x: 1, y: 1 },
+          animation: { state: 0, frame: 0, facingLeft: false },
+          tint: opts.partner.tint,
+          abilityState: 0,
+          character: 1,
+        }];
+      }
       if (opts.player) {
         scene.player.texture = playerTexture;
         scene.player.animation = { state: opts.player.state ?? 0, frame: opts.player.frame ?? 0, facingLeft: false };
@@ -351,6 +369,49 @@ test('hazards, terminals and the payload draw as flat quads, faded once switched
   close(px.terminalUsed, [44, 77, 61]);
   expect(px.liveStats).toEqual({ drawn: 3, total: 3 });
   expect(px.offStats).toEqual({ drawn: 2, total: 3 }); // the hazard at x = 40 is culled
+});
+
+test('doors fade when open, broken crates and platforms vanish, breakables are tinted, cats and the partner draw', async ({ page }) => {
+  await createRig(page);
+  const px = await page.evaluate(() => {
+    const rig = window.__rig!;
+    const at = (frame: Frame, worldX: number) => {
+      const i = ((frame.height >> 1) * frame.width + (frame.width >> 1) + Math.round(worldX * 32)) * 4;
+      return [frame.pixels[i], frame.pixels[i + 1], frame.pixels[i + 2]];
+    };
+    const box = (x: number, flag: boolean) => ({ position: { x, y: 0 }, size: { x: 1, y: 1 }, flag });
+    const first = rig.draw({
+      entities: { doors: [box(-4, false), box(-2, true)], crates: [box(0, false), box(2, true)], collectibles: [box(4, false)] },
+    });
+    const firstStats = { ...rig.renderer.getCullStats().entities };
+    const second = rig.draw({
+      whitePlatforms: true,
+      platforms: [{ position: { x: -3, y: 0 }, size: { x: 1, y: 1 } }, { position: { x: 3, y: 0 }, size: { x: 1, y: 1 }, breakable: true }],
+      brokenPlatforms: [0],
+      entities: { cats: [{ position: { x: -1.5, y: 0 }, size: { x: 1, y: 1 }, state: 0, facingLeft: false }] },
+      player: { tint: [1, 1, 1, 0] },
+      partner: { position: { x: 1.5, y: 0 }, tint: [1, 0, 0, 0] },
+    });
+    return {
+      closed: at(first, -4), open: at(first, -2), crate: at(first, 0), broken: at(first, 2), collectible: at(first, 4), firstStats,
+      brokenPlatform: at(second, -3), breakable: at(second, 3), cat: at(second, -1.5), partner: at(second, 1.5),
+    };
+  });
+  const close = (actual: number[], expected: number[]) => {
+    for (let i = 0; i < 3; i++) expect(Math.abs(actual[i] - expected[i])).toBeLessThanOrEqual(3);
+  };
+  close(px.closed, [120, 140, 200]);
+  close(px.open, [43, 46, 57]); // 18% door over the 0.1-grey clear colour
+  close(px.crate, [160, 110, 60]);
+  close(px.broken, [26, 26, 26]);
+  close(px.collectible, [255, 230, 90]);
+  expect(px.firstStats).toEqual({ drawn: 4, total: 5 }); // the broken crate is not drawn
+  close(px.brokenPlatform, [26, 26, 26]);
+  expect(px.breakable[0]).toBeGreaterThan(200);
+  expect(px.breakable[0]).toBeGreaterThan(px.breakable[1]);
+  expect(px.breakable[1]).toBeGreaterThan(px.breakable[2]);
+  close(px.cat, [150, 110, 200]);
+  close(px.partner, [209, 5, 5]); // white texture, red tint, at 80% over the clear colour
 });
 
 test('entity atlas selects all six original pixel-art states without inheriting the player tint', async ({ page }) => {

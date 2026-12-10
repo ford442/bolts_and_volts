@@ -1,5 +1,6 @@
 import type { Renderer } from '../gl/renderer';
-import { emptyScene, type BackgroundLayer, type DecorLayers, type Scene } from '../gl/scene';
+import { emptyScene, type BackgroundLayer, type DecorLayers, type Scene, type ScenePartner } from '../gl/scene';
+import { NO_TINT } from '../gl/sprites';
 import type { TextureObject } from '../gl/textures';
 import type { AuthoringOverlay } from '../lib/authoring';
 import type { Game, GameModule, Platform } from '../wasm/loader';
@@ -105,7 +106,19 @@ export const startGameLoop = (options: GameLoopOptions): (() => void) => {
   // them once is enough; the rest is refreshed per frame from `assets` (a level load replaces its arrays).
   const scene: Scene = emptyScene();
   scene.camera = frame.camera;
-  scene.entities = { hazards: frame.hazards, payloads: frame.payloads, terminals: frame.terminals };
+  scene.entities = {
+    hazards: frame.hazards,
+    payloads: frame.payloads,
+    terminals: frame.terminals,
+    doors: frame.doors,
+    plates: frame.plates,
+    crates: frame.crates,
+    collectibles: frame.collectibles,
+    cats: frame.cats,
+  };
+  scene.brokenPlatforms = frame.broken;
+  const partners: ScenePartner[] = [];
+  scene.partners = partners;
   scene.particles = frame.particles;
   scene.player.position = frame.player.position;
   scene.player.size = frame.player.size;
@@ -157,6 +170,15 @@ export const startGameLoop = (options: GameLoopOptions): (() => void) => {
     scene.player.tint = characterPresentation(frame.character).tint;
     scene.player.abilityState = frame.abilityState;
     scene.player.character = frame.character;
+    partners.length = frame.partners.length;
+    for (let i = 0; i < frame.partners.length; i++) {
+      const dog = frame.partners[i];
+      // The snapshot's objects are reused across frames, so only the scalars need refreshing once linked.
+      const p = (partners[i] ??= { position: dog.position, size: dog.size, animation: dog.anim, tint: NO_TINT, abilityState: 0, character: 0 });
+      p.tint = characterPresentation(dog.character).tint;
+      p.abilityState = dog.abilityState;
+      p.character = dog.character;
+    }
     scene.authoring = options.overlay?.(frame) ?? null;
     scene.cullDebug = options.cullDebug?.() ?? false;
     renderer.drawScene(scene);
