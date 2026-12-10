@@ -10,21 +10,25 @@ import LevelCompleteOverlay from './overlays/LevelCompleteOverlay';
 import LevelInfoPanel from './overlays/LevelInfoPanel';
 import LevelIssuesBanner from './overlays/LevelIssuesBanner';
 import PauseOverlay from './overlays/PauseOverlay';
+import SettingsOverlay from './overlays/SettingsOverlay';
+import TouchControls from './TouchControls';
 import { useAuthoringTools } from './useAuthoringTools';
 import { useGameRuntime } from './useGameRuntime';
 import './GameCanvas.css';
 
 /**
  * React shell around the game: the canvas and its overlays. The game itself (module, renderer, level loading, loop)
- * is `useGameRuntime`; the one-shot hotkeys are the table in src/game/hotkeys.ts; per-frame HUD text is written
- * straight to DOM refs, so this component only re-renders on level change, volume, hotkey toggles and level complete.
+ * is `useGameRuntime`; the game's keys (move, jump, ability, switch dog, restart, pause) are actions fed by the keyboard,
+ * a gamepad and the touch buttons (src/game/actions.ts); the fixed one-shot hotkeys are the table in
+ * src/game/hotkeys.ts; per-frame HUD text is written straight to DOM refs, so this component only re-renders on level
+ * change, volume, hotkey toggles, level complete and the settings screen.
  */
 const GameCanvas = () => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const abilityHudRef = useRef<HTMLDivElement>(null);
   const cullReadoutRef = useRef<HTMLDivElement>(null);
   const authoring = useAuthoringTools();
-  const { state, controls } = useGameRuntime({
+  const { state, controls, actions } = useGameRuntime({
     canvasRef,
     abilityHudRef,
     cullReadoutRef,
@@ -32,14 +36,10 @@ const GameCanvas = () => {
     cullDebug: authoring.actions.cullDebug,
   });
 
-  // One-shot hotkeys. Held movement keys are read by KeyboardInput in the game loop.
+  // The fixed one-shot hotkeys. The game's own keys are actions (see the runtime), not in this table.
   useEffect(() => {
-    const actions: HotkeyActions = {
-      restart: controls.restart,
-      switchCharacter: controls.switchCharacter,
-      togglePause: controls.togglePause,
+    const hotkeyActions: HotkeyActions = {
       selectLevel: controls.selectLevel,
-      isPaused: controls.isPaused,
       toggleGrid: authoring.actions.toggleGrid,
       cycleGridStep: authoring.actions.cycleGridStep,
       toggleAuthoring: authoring.actions.toggleAuthoring,
@@ -49,10 +49,16 @@ const GameCanvas = () => {
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       controls.resumeAudio();
-      dispatchHotkey(e, actions);
+      dispatchHotkey(e, hotkeyActions);
     };
+    // Browsers start audio on a user gesture: a key, a click or a finger (the touch buttons also call this).
+    const handlePointerDown = () => controls.resumeAudio();
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('pointerdown', handlePointerDown, { passive: true });
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('pointerdown', handlePointerDown);
+    };
   }, [controls, authoring.actions]);
 
   // Keyboard play happens on the canvas: after a click on any other control (dropdown, slider, buttons) focus goes back
@@ -79,6 +85,7 @@ const GameCanvas = () => {
         finishedCount={state.finishedCount}
         onResetProgress={() => { controls.resetProgress(); focusCanvas(); }}
         audioStatus={state.audioStatus}
+        onOpenSettings={controls.openSettings}
       />
       <LevelInfoPanel metadata={state.metadata} abilityHudRef={abilityHudRef} />
       {authoring.cullDebug && <CullReadout textRef={cullReadoutRef} />}
@@ -88,8 +95,11 @@ const GameCanvas = () => {
         level: {state.metadata.id} ({state.currentLevelId})
       </div>
       {state.dialogue && state.phase === 'playing' && <DialogueOverlay dialogue={state.dialogue} onDone={controls.dismissDialogue} />}
+      <TouchControls actions={actions} mode={state.bindings.touch} onGesture={controls.resumeAudio} />
       <BootOverlay boot={state.boot} />
-      {state.phase === 'paused' && <PauseOverlay onResume={() => { controls.resume(); focusCanvas(); }} />}
+      {state.phase === 'paused' && !state.settingsOpen && (
+        <PauseOverlay onResume={() => { controls.resume(); focusCanvas(); }} onSettings={controls.openSettings} />
+      )}
       {state.phase === 'complete' && (
         <LevelCompleteOverlay
           // Where Next leads, and nowhere past the last level (no wrap-around).
@@ -97,6 +107,19 @@ const GameCanvas = () => {
           completed={state.completedRun}
           onReload={controls.restart}
           onNext={(levelId) => controls.loadLevel(levelId)}
+        />
+      )}
+      {state.settingsOpen && (
+        <SettingsOverlay
+          levels={state.levels}
+          bindings={state.bindings}
+          replays={state.replays}
+          actions={actions}
+          onBindings={controls.setBindings}
+          onGhostMode={controls.setGhostMode}
+          onImport={controls.importReplay}
+          onRace={() => { controls.closeSettings(); controls.restart(); focusCanvas(); }}
+          onClose={() => { controls.closeSettings(); focusCanvas(); }}
         />
       )}
     </div>

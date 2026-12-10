@@ -31,6 +31,7 @@ const setup = (files: Record<string, unknown>, initialProgress: Progress = empty
     platforms: [], platformVisualFlags: [], goals: [], launchers: [],
   };
   const loaded: CoreLevel[] = [];
+  const started: { levelId: string; level: CoreLevel; checkpoint: number | null }[] = [];
   const restored: number[] = [];
   let knownCheckpoints = 1;
   let progress = initialProgress;
@@ -60,13 +61,14 @@ const setup = (files: Record<string, unknown>, initialProgress: Progress = empty
     disposed: () => false,
     onTarget: (id) => events.push(`target ${id}`),
     onSimLevel: (id) => events.push(`sim ${id}`),
+    onSimLoaded: ({ levelId, level, checkpoint }) => { started.push({ levelId, level, checkpoint }); },
     onDialogue: (lines) => events.push(`dialogue ${lines.map((line) => `${line.speaker}: ${line.text}`).join(' | ')}`),
     onIssues: (issues) => events.push(issues ? `issues ${issues.errors}/${issues.warnings}` : 'no issues'),
     onMetadata: (m) => metadata.push(m),
     now: () => 42,
   };
   return {
-    deps, assets, loaded, restored, events, metadata, pending,
+    deps, assets, loaded, started, restored, events, metadata, pending,
     progress: () => progress,
     setKnownCheckpoints: (n: number) => { knownCheckpoints = n; },
   };
@@ -87,6 +89,8 @@ describe('createLevelLoader', () => {
     expect(rig.assets.platformVisualFlags).toEqual([true]);
     expect(rig.events).toEqual(['target a', 'no issues', 'sim a', 'dialogue Volts: Mind the gap.', 'music ./background-music.mp3']);
     expect(rig.loaded[0].dialogue).toEqual([{ position: { x: 1, y: 0 }, size: { x: 1, y: 1 } }]);
+    // The run's start (where a recording begins) is reported with the level the simulation holds, from the spawn.
+    expect(rig.started).toEqual([{ levelId: 'a', level: rig.loaded[0], checkpoint: null }]);
     expect(rig.metadata).toEqual([{ id: 'a', name: 'From File', description: '', author: 'File Author' }]);
   });
 
@@ -122,17 +126,20 @@ describe('createLevelLoader', () => {
     const resume = setup(files, saved);
     await createLevelLoader(resume.deps).load('a');
     expect(resume.restored).toEqual([0]);
+    expect(resume.started.map((start) => start.checkpoint)).toEqual([0]); // the run resumes from checkpoint 0
     expect(resume.progress().checkpoints).toEqual({ a: 0 });
 
     const edited = setup(files, saved);
     edited.setKnownCheckpoints(0);
     await createLevelLoader(edited.deps).load('a');
     expect(edited.restored).toEqual([0]);
+    expect(edited.started.map((start) => start.checkpoint)).toEqual([null]);
     expect(edited.progress().checkpoints).toEqual({});
 
     const restart = setup(files, saved);
     await createLevelLoader(restart.deps).load('a', { restart: true });
     expect(restart.restored).toEqual([]);
+    expect(restart.started.map((start) => start.checkpoint)).toEqual([null]);
     expect(restart.progress().checkpoints).toEqual({});
   });
 

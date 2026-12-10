@@ -117,7 +117,15 @@ test.describe('held keys', () => {
       Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
       document.dispatchEvent(new Event('visibilitychange'));
     });
-    await expect.poll(async () => (await input(page))?.jump).toBe(false);
+    // A hidden tab pauses the game, so the loop stops reporting input: look again once it is back and resumed.
+    await expect(page.getByTestId('pause-overlay')).toBeVisible();
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.getByRole('button', { name: /Resume/ }).click();
+    await expect(page.getByTestId('pause-overlay')).toBeHidden();
+    await expect.poll(async () => (await input(page))?.jump).toBe(false);  // the Space keyup never arrived
   });
 });
 
@@ -140,8 +148,8 @@ test.describe('one-shot hotkeys', () => {
     await onLevel(page, 'a');
 
     // The same keys, plain.
-    await page.keyboard.press('KeyC');
-    expect(await page.evaluate(() => window.__stub.switches)).toBe(1);
+    await page.keyboard.press('KeyC');  // reaches the simulation as a swap on the next tick
+    await expect.poll(() => page.evaluate(() => window.__stub.switches)).toBe(1);
     await page.keyboard.press('KeyR');
     await expect.poll(() => checkpoint()).toBeUndefined();  // restart forgets the saved checkpoint
     await expect.poll(() => loaded(page)).toBe(loadsBefore + 1);

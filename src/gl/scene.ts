@@ -28,6 +28,7 @@ const BREAKABLE_TINT: Tint = [1.0, 0.62, 0.4, 0.6];
 const OPEN_DOOR_ALPHA = 0.18;
 /** The dog the keys are not driving is drawn slightly faded. */
 const PARTNER_ALPHA = 0.8;
+const GHOST_ALPHA = 0.4;
 
 /** Full-screen camera-parallax quad (the original background layer kind). */
 export type ParallaxBackgroundLayer = ParallaxDraw & { mode: 'parallax' };
@@ -106,6 +107,9 @@ export type ScenePartner = {
   character: number;
 };
 
+/** The dogs of a recorded run replayed beside the live one (`Ghost`): same sheet, drawn pale and translucent. */
+export type SceneGhost = ScenePartner;
+
 /** Everything one frame draws. The game loop keeps one and refreshes its fields every frame. */
 export type Scene = {
   camera: Vec2;
@@ -124,6 +128,8 @@ export type Scene = {
   player: ScenePlayer;
   /** Drawn under the player, with the player's texture. */
   partners: readonly ScenePartner[];
+  /** Drawn under everything else that moves, with the player's texture. */
+  ghosts: readonly SceneGhost[];
   particles: readonly ParticleView[];
   authoring: AuthoringOverlay | null;
   /** Shrink the cull rect inside the screen and outline it. */
@@ -151,6 +157,7 @@ export const emptyScene = (): Scene => ({
     character: 0,
   },
   partners: [],
+  ghosts: [],
   particles: [],
   authoring: null,
   cullDebug: false,
@@ -316,6 +323,9 @@ export class SceneComposer {
 
     const player = scene.player;
     if (player.texture) {
+      for (const ghost of scene.ghosts) {
+        this.pushDog(player.texture, ghost, ghost.animation, ghost.tint, ghost.abilityState, ghost.character, dimAlpha * GHOST_ALPHA);
+      }
       for (const partner of scene.partners) {
         this.pushDog(player.texture, partner, partner.animation, partner.tint, partner.abilityState, partner.character, dimAlpha * PARTNER_ALPHA);
       }

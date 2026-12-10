@@ -5,14 +5,13 @@ import type { TextureObject } from '../gl/textures';
 import type { AuthoringOverlay } from '../lib/authoring';
 import type { Game, GameModule, Platform } from '../wasm/loader';
 import type { CorePlatform } from '../lib/levelData';
-import type { KeyboardInput } from './input';
-import { characterPresentation } from './characters';
+import type { InputSource } from './actions';
+import { characterPresentation, GHOST_TINT } from './characters';
+import { bitsToInput } from './replay';
 import { createFrameState, readFrame, viewFrame, type FrameState, type MoverView } from './snapshot';
+import { FIXED_STEP, MAX_STEPS_PER_FRAME } from './timing';
 
-/** Simulation tick. `Game::update` always advances by exactly this much, so physics never depends on frame pacing. */
-export const FIXED_STEP = 1 / 60;
-/** Most ticks run for one rendered frame. Past this, backlog is dropped so a background tab cannot spiral. */
-export const MAX_STEPS_PER_FRAME = 4;
+export { FIXED_STEP, MAX_STEPS_PER_FRAME };
 
 /**
  * Add `elapsedSeconds` of real time to the accumulator and return how many fixed ticks to run now plus the
@@ -75,10 +74,23 @@ export type GameLoopOptions = {
   module: GameModule;
   game: Game;
   renderer: LoopRenderer;
-  input: KeyboardInput;
+  /** The keys of each tick, from every device (`Actions`). Its latched presses are dropped while paused. */
+  input: InputSource;
   assets: SceneAssets;
   /** Runs first every frame (e.g. apply a pending canvas resize, which must happen right before drawing). */
   beforeFrame?: () => void;
+  /**
+   * Read the devices that cannot push (a gamepad is polled): once per frame, before the frame's ticks, while paused too
+   * (a button may be what resumes the game).
+   */
+  pollInputs?: () => void;
+  /** Before each tick, with the keys it is about to run (the replay recorder). */
+  beforeTick?: (bits: number) => void;
+  /**
+   * A second game replaying a recorded run beside this one (the ghost): `tick()` after each tick of the main game, so
+   * the two stay in step, and `capture()` once per frame for its state to draw (null: nothing to draw).
+   */
+  ghost?: { tick(): void; capture(): FrameState | null };
   /**
    * Read every frame, and again before each tick. While true the simulation is not touched (no `handleInput`, no
    * `update`), but the last snapshot is still drawn, so the frame stays on screen under an overlay. A tick that sets
@@ -119,6 +131,9 @@ export const startGameLoop = (options: GameLoopOptions): (() => void) => {
   scene.brokenPlatforms = frame.broken;
   const partners: ScenePartner[] = [];
   scene.partners = partners;
+  const ghosts: ScenePartner[] = [];
+  scene.ghosts = ghosts;
+  const heldKeys = bitsToInput(0);
   scene.particles = frame.particles;
   scene.player.position = frame.player.position;
   scene.player.size = frame.player.size;
@@ -143,15 +158,22 @@ export const startGameLoop = (options: GameLoopOptions): (() => void) => {
     scheduled = false;
     if (stopped || renderer.isContextLost()) return;
     options.beforeFrame?.();
+    options.pollInputs?.();
 
     const elapsed = lastTime === null ? 0 : (timestamp - lastTime) / 1000;
     lastTime = timestamp;
-    const advanced = advanceAccumulator(accumulator, elapsed, options.paused?.() ?? false);
+    const isPaused = options.paused?.() ?? false;
+    const advanced = advanceAccumulator(accumulator, elapsed, isPaused);
     accumulator = advanced.accumulator;
+    // A press made while paused is not played when the game resumes.
+    if (isPaused) input.discard();
     for (let i = 0; i < advanced.steps; i++) {
       if (options.paused?.()) break;
-      game.handleInput(input.snapshot());
+      const bits = input.poll();
+      options.beforeTick?.(bits);
+      game.handleInput(bitsToInput(bits, heldKeys));
       game.update(FIXED_STEP);
+      options.ghost?.tick();
     }
 
     const length = game.captureFrame();
@@ -178,6 +200,25 @@ export const startGameLoop = (options: GameLoopOptions): (() => void) => {
       p.tint = characterPresentation(dog.character).tint;
       p.abilityState = dog.abilityState;
       p.character = dog.character;
+    }
+    const ghostFrame = options.ghost?.capture() ?? null;
+    if (ghostFrame) {
+      const count = 1 + ghostFrame.partners.length;
+      ghosts.length = count;
+      for (let i = 0; i < count; i++) {
+        const dog = i === 0
+          ? { position: ghostFrame.player.position, size: ghostFrame.player.size, anim: ghostFrame.anim, character: ghostFrame.character, abilityState: ghostFrame.abilityState }
+          : ghostFrame.partners[i - 1];
+        // Linked once, like the partners: the snapshot's objects are reused, so only the scalars need refreshing.
+        const g = (ghosts[i] ??= { position: dog.position, size: dog.size, animation: dog.anim, tint: GHOST_TINT, abilityState: 0, character: 0 });
+        g.position = dog.position;
+        g.size = dog.size;
+        g.animation = dog.anim;
+        g.abilityState = dog.abilityState;
+        g.character = dog.character;
+      }
+    } else {
+      ghosts.length = 0;
     }
     scene.authoring = options.overlay?.(frame) ?? null;
     scene.cullDebug = options.cullDebug?.() ?? false;

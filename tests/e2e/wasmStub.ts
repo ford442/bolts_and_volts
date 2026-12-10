@@ -6,10 +6,10 @@ import { DEFAULT_PLATFORMS } from '../../src/lib/levelData';
 export type StubHooks = {
   updates: number;
   restored: number[];
-  /** Number of `switchCharacter()` calls. */
+  /** Number of swap presses: `handleInput` calls whose `swap` went from false to true. */
   switches: number;
   /** The last `handleInput` argument: the keys the loop reported as held. */
-  input: { left: boolean; right: boolean; jump: boolean; abilityKey: boolean } | null;
+  input: { left: boolean; right: boolean; jump: boolean; abilityKey: boolean; swap: boolean } | null;
   /** `name` of each level passed to `loadLevel`, in order (the simulation always holds the last one). */
   loaded: (string | undefined)[];
   /** Fire the level-complete callback with these mission results (zeros by default). */
@@ -32,9 +32,11 @@ export type StubScene = {
   camera?: V;
   platforms?: Box[];
   goals?: Box[];
+  /** The level's `spawn`: without one a level cannot be recorded as a replay. */
+  spawn?: V;
   /** The level's dialogue boxes (`text`, optional `speaker`). */
   dialogue?: (Box & { text: string; speaker?: string })[];
-  /** Starting character (0 = Bolts, 1 = Volts); `switchCharacter()` toggles it. */
+  /** Starting character (0 = Bolts, 1 = Volts); a swap press in `handleInput` toggles it. */
   character?: number;
   /** `AbilityState` (0 ready, 1 active, 2 cooldown) and the cooldown fraction reported in the snapshot. */
   abilityState?: number;
@@ -69,8 +71,14 @@ export const wasmStubSource = (scene: StubScene): string => `
     triggerDialogue: (index) => onDialogue && onDialogue(index),
   };
   class Game {
+    swapHeld = false;
     update() { stub.updates++; }
-    handleInput(input) { stub.input = { ...input }; }
+    handleInput(input) {
+      stub.input = { ...input };
+      // Like the simulation, a swap is the key's press edge: holding it switches once.
+      if (input.swap && !this.swapHeld) { stub.switches++; scene.character = scene.character === 0 ? 1 : 0; }
+      this.swapHeld = !!input.swap;
+    }
     captureFrame() {
       if (scene.drainingAbility) scene.abilityCooldown = scene.abilityCooldown > 0.011 ? scene.abilityCooldown - 0.01 : 1;
       const out = HEAPF32.subarray(PTR_FLOATS);
@@ -93,7 +101,6 @@ export const wasmStubSource = (scene: StubScene): string => `
     setDialogueCallback(cb) { onDialogue = cb; }
     getResults() { return { ticks: 0, respawns: 0, collected: 0, collectibles: 0 }; }
     restoreCheckpoint(index) { stub.restored.push(index); return true; }
-    switchCharacter() { stub.switches++; scene.character = scene.character === 0 ? 1 : 0; }
     delete() {}
   }
   export default async function createWasmModule() { return { Game, HEAPF32 }; }
@@ -108,6 +115,7 @@ export const stubLevel = (scene: StubScene) => ({
   name: scene.levelName,
   platforms: scene.platforms ?? DEFAULT_PLATFORMS,
   goals: scene.goals ?? [],
+  ...(scene.spawn ? { spawn: scene.spawn } : {}),
   ...(scene.dialogue ? { dialogue: scene.dialogue } : {}),
 });
 

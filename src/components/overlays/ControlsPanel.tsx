@@ -12,6 +12,7 @@ type Props = {
   finishedCount: number;
   onResetProgress: () => void;
   audioStatus: AudioStatus;
+  onOpenSettings: () => void;
 };
 
 /** Top right: level select, volume, Reset progress, sound status and the key help. */
@@ -39,10 +40,13 @@ const ControlsPanel = (props: Props) => {
         type="button"
         data-testid="reset-progress"
         onClick={props.onResetProgress}
-        title="Forget finished levels and checkpoints, and start again from the first level"
+        title="Forget finished levels, checkpoints and best runs, and start again from the first level"
         className="game-control"
       >
         Reset progress ({props.finishedCount}/{levels.length})
+      </button>
+      <button type="button" data-testid="open-settings" onClick={props.onOpenSettings} title="Rebind keys and gamepad buttons, touch buttons, ghost and replays" className="game-control">
+        Settings
       </button>
       {audioStatus.pending && (
         <div data-testid="audio-status" role="status" className="game-status">Loading sounds…</div>
@@ -53,7 +57,7 @@ const ControlsPanel = (props: Props) => {
         </div>
       )}
       <div className="game-help">
-        Esc: pause • 1-9: switch map • R: restart map • C: switch dog (two-dog levels: swap control) • E: ability<br />G: grid (Shift+G: spacing) • H: authoring mode (P: copy platform) • K: cull debug
+        Esc: pause • 1-9: switch map • R: restart map • C: switch dog (two-dog levels: swap control) • E: ability • gamepad: A jump, X ability, Y switch, Start pause (Settings rebinds)<br />G: grid (Shift+G: spacing) • H: authoring mode (P: copy platform) • K: cull debug
       </div>
     </div>
   );

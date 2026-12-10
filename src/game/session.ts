@@ -54,6 +54,8 @@ export type PauseControl = {
   isPaused: () => boolean;
   /** Escape. Pauses or resumes; does nothing on the complete screen. Returns the phase after. */
   toggle: () => SessionPhase;
+  /** Pause if playing (the tab was hidden, a settings screen opened); any other phase is left as it is. */
+  pause: () => SessionPhase;
   /** The level was finished. */
   complete: () => SessionPhase;
   /** A level (re)loaded, or Resume was pressed: back to playing. */
@@ -67,6 +69,10 @@ export const createPauseControl = (): PauseControl => {
     isPaused: () => phase !== 'playing',
     toggle: () => {
       if (phase !== 'complete') phase = phase === 'paused' ? 'playing' : 'paused';
+      return phase;
+    },
+    pause: () => {
+      if (phase === 'playing') phase = 'paused';
       return phase;
     },
     complete: () => { phase = 'complete'; return phase; },

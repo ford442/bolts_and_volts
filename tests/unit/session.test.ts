@@ -54,6 +54,16 @@ describe('createPauseControl', () => {
     expect(pause.isPaused()).toBe(false);
   });
 
+  it('pause() pauses only a game that is playing (a hidden tab, an open settings screen)', () => {
+    const pause = createPauseControl();
+    expect(pause.pause()).toBe('paused');
+    expect(pause.pause()).toBe('paused');
+    expect(pause.resume()).toBe('playing');
+    pause.complete();
+    expect(pause.pause()).toBe('complete');
+    expect(pause.isPaused()).toBe(true);
+  });
+
   it('finishing a level while paused moves to the complete screen', () => {
     const pause = createPauseControl();
     pause.toggle();

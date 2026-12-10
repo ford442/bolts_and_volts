@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FIXED_STEP, MAX_STEPS_PER_FRAME, advanceAccumulator, applyMovers, startGameLoop, type GameLoopOptions, type LoopRenderer } from '../../src/game/loop';
-import { FRAME } from '../../src/game/snapshot';
+import { FRAME, createFrameState } from '../../src/game/snapshot';
 import type { ContextStatus } from '../../src/gl/context';
 import type { Scene } from '../../src/gl/scene';
 import type { TextureObject } from '../../src/gl/textures';
@@ -129,7 +129,7 @@ describe('startGameLoop and WebGL context loss', () => {
       module: { HEAPF32: heap },
       game,
       renderer: renderer as unknown as LoopRenderer,
-      input: { snapshot: () => ({}) },
+      input: { poll: () => 0, discard() {} },
       assets: { playerTexture: texture, platformTexture: texture, backgroundLayers: [], decorLayers: { distant: [], mid: [], foreground: [] }, platforms: [], platformVisualFlags: [], goals: [], launchers: [] },
       ...extra,
     } as unknown as GameLoopOptions;
@@ -216,6 +216,78 @@ describe('startGameLoop and WebGL context loss', () => {
     frame(0);
     frame(4000 / 60);  // four ticks are due
     expect(game.updates).toBe(1);
+    stop();
+  });
+
+  it('reads the pads once per frame before the ticks, polls the keys per tick, and tells the recorder what each tick ran', () => {
+    const order: string[] = [];
+    const keys = [2, 6, 0];
+    const { game, stop } = setup({
+      pollInputs: () => order.push('pollInputs'),
+      input: { poll: () => { order.push('poll'); return keys.shift() ?? 0; }, discard() {} },
+      beforeTick: (bits: number) => order.push(`beforeTick ${bits}`),
+    });
+    const inputs: unknown[] = [];
+    game.handleInput = ((input: unknown) => { order.push('handleInput'); inputs.push({ ...(input as object) }); }) as never;
+    game.update = () => { order.push('update'); };
+    frame(0);
+    order.length = 0;
+    frame(2000 / 60); // two ticks are due
+    expect(order).toEqual([
+      'pollInputs',
+      'poll', 'beforeTick 2', 'handleInput', 'update',
+      'poll', 'beforeTick 6', 'handleInput', 'update',
+    ]);
+    expect(inputs).toEqual([
+      { left: false, right: true, jump: false, abilityKey: false, swap: false },
+      { left: false, right: true, jump: true, abilityKey: false, swap: false },
+    ]);
+    stop();
+  });
+
+  it('drops latched presses while paused (a swap tapped on the pause screen is not played on resume), and still reads the pads', () => {
+    let paused = true;
+    const discards = { count: 0 };
+    const pads = { count: 0 };
+    const { stop } = setup({
+      paused: () => paused,
+      pollInputs: () => { pads.count++; },
+      input: { poll: () => 0, discard: () => { discards.count++; } },
+    });
+    frame(0);
+    frame(1000 / 60);
+    expect(discards.count).toBe(2);
+    expect(pads.count).toBe(2);
+    paused = false;
+    frame(2000 / 60);
+    expect(discards.count).toBe(2);
+    stop();
+  });
+
+  it('steps the ghost after every tick, reads it once per frame, and draws its dogs', () => {
+    const ticks = { count: 0 };
+    const ghostFrame = createFrameState();
+    ghostFrame.partners.length = 0;
+    const { renderer, stop } = setup({ ghost: { tick: () => { ticks.count++; }, capture: () => ghostFrame } });
+    const seen: number[] = [];
+    renderer.drawScene = (scene: Scene) => { seen.push(scene.ghosts.length); };
+    frame(0);
+    frame(3000 / 60); // three ticks
+    expect(ticks.count).toBe(3);
+    expect(seen).toEqual([1, 1]);
+    stop();
+  });
+
+  it('draws no ghost when there is none, or when it stops showing', () => {
+    let show = true;
+    const ghostFrame = createFrameState();
+    const { renderer, stop } = setup({ ghost: { tick() {}, capture: () => (show ? ghostFrame : null) } });
+    const seen: number[] = [];
+    renderer.drawScene = (scene: Scene) => { seen.push(scene.ghosts.length); };
+    frame(0);
+    show = false;
+    frame(1000 / 60);
+    expect(seen).toEqual([1, 0]);
     stop();
   });
 

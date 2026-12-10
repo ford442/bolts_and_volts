@@ -1,10 +1,22 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { AudioManager } from '../audio/AudioManager';
 import { createAbilityHudWriter } from '../game/abilityHud';
+import { Actions } from '../game/actions';
+import { loadBindings, saveBindings, type Bindings } from '../game/bindings';
+import { GamepadInput } from '../game/gamepad';
+import { Ghost } from '../game/ghost';
 import { createLevelAssetLoader } from '../game/levelAssets';
 import { createLevelLoader, type LevelLoadOptions, type LevelMetadata } from '../game/levelLoader';
 import { KeyboardInput } from '../game/input';
 import { startGameLoop, type SceneAssets } from '../game/loop';
+import {
+  decodeReplay, encodeReplay, isFullRun, isReplayable, levelHash, replayProblem, ReplayRecorder,
+} from '../game/replay';
+import { importReplay as importReplayCode, type ImportOutcome } from '../game/replayImport';
+import {
+  clearReplayStore, emptyReplayStore, ghostSource, loadReplayStore, saveReplayStore, withBestReplay, withGhostMode, withImportedReplay,
+  type GhostMode, type ReplayStore,
+} from '../game/replayStore';
 import {
   browserStorage,
   clearProgress,
@@ -29,7 +41,7 @@ import { assetUrl } from '../lib/assetUrl';
 import type { AuthoringOverlay } from '../lib/authoring';
 import { observeCanvasSize, type CanvasSize } from '../lib/canvasSize';
 import { formatCullStats } from '../lib/culling';
-import { DEFAULT_PLATFORMS, type DialogueLine } from '../lib/levelData';
+import { DEFAULT_PLATFORMS, normalizeLevelData, type CoreLevel, type DialogueLine } from '../lib/levelData';
 import { DEFAULT_LEVELS, normalizeLevelManifest, type LevelManifestEntry } from '../lib/levelManifest';
 import type { LevelIssueSummary } from '../lib/levelValidator';
 import { loadWasmModule, type Game } from '../wasm/loader';
@@ -66,8 +78,19 @@ export type GameRuntimeOptions = {
   cullDebug: () => boolean;
 };
 
+/** The finished run's replay: its code to copy, whether it counts for the ghost, and how it compares. */
+export type CompletedReplay = {
+  code: string;
+  /** Began at the spawn (a run resumed from a checkpoint is not comparable, so it is never kept as a best). */
+  full: boolean;
+  /** This run became the level's best replay (the ghost of the next start). */
+  newBest: boolean;
+  /** The finish time of the ghost that raced this run, if one did. */
+  ghostTicks: number | null;
+};
+
 /** The finished run the complete screen shows, with the level's best after it was merged in. */
-export type CompletedRun = { run: MissionResult; best: LevelBest; previous: LevelBest | null };
+export type CompletedRun = { run: MissionResult; best: LevelBest; previous: LevelBest | null; replay: CompletedReplay | null };
 
 /** The line on screen; `key` changes with every trigger, so the same line twice restarts its timer. */
 export type ShownDialogue = DialogueLine & { key: number };
@@ -85,6 +108,10 @@ export type GameRuntimeState = {
   /** Set when a level is finished, cleared by the next load. */
   completedRun: CompletedRun | null;
   dialogue: ShownDialogue | null;
+  bindings: Bindings;
+  /** Best and imported replays and which one the ghost shows. */
+  replays: ReplayStore;
+  settingsOpen: boolean;
 };
 
 /** Stable for the component's lifetime; each call acts on whatever runtime is live (nothing before boot). */
@@ -94,7 +121,6 @@ export type GameRuntimeControls = {
   restart(): void;
   /** Zero-based manifest index (1-9); out of range does nothing. */
   selectLevel(index: number): void;
-  switchCharacter(): void;
   togglePause(): void;
   resume(): void;
   isPaused(): boolean;
@@ -104,6 +130,15 @@ export type GameRuntimeControls = {
   resumeAudio(): void;
   /** The dialogue overlay timed out. */
   dismissDialogue(): void;
+  /** The settings screen (controls, replays): pauses the game while it is open. */
+  openSettings(): void;
+  closeSettings(): void;
+  /** The tab was hidden: pause a game that is playing. */
+  pauseIfPlaying(): void;
+  setBindings(bindings: Bindings): void;
+  setGhostMode(mode: GhostMode): void;
+  /** Check a pasted replay code by playing it, and keep it as the level's imported ghost when it finishes the level. */
+  importReplay(text: string): Promise<ImportOutcome>;
 };
 
 /**
@@ -111,7 +146,7 @@ export type GameRuntimeControls = {
  * progress, audio and the game loop, created once per mount and torn down on unmount. React state changes only on
  * the rare transitions listed in `GameRuntimeState`; the per-frame work is in `startGameLoop`.
  */
-export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntimeState; controls: GameRuntimeControls } => {
+export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntimeState; controls: GameRuntimeControls; actions: Actions } => {
   const optionsRef = useRef(options);
   useEffect(() => {
     optionsRef.current = options;
@@ -133,6 +168,14 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
   const [volume, setVolumeState] = useState(INITIAL_VOLUME);
   const [completedRun, setCompletedRun] = useState<CompletedRun | null>(null);
   const [dialogue, setDialogue] = useState<ShownDialogue | null>(null);
+  const [bindings, setBindingsState] = useState<Bindings>(() => loadBindings(browserStorage()));
+  const [replays, setReplays] = useState<ReplayStore>(() => loadReplayStore(browserStorage()));
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  // One input layer for the page's life: the devices press its actions, the loop polls it.
+  const actionsRef = useRef<Actions | null>(null);
+  if (!actionsRef.current) actionsRef.current = new Actions();
+  const actions = actionsRef.current;
 
   // What the controls and the game's callbacks read. The pause flag is never React state per frame: `phase` only
   // mirrors it for the overlays, on the rare transitions.
@@ -153,6 +196,16 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
     // The dialogue lines of the level the simulation holds.
     dialogueLines: [] as DialogueLine[],
     dialogueKey: 0,
+    // What the input devices and the replay machinery read; the React states above only mirror them for the overlays.
+    bindings: loadBindings(browserStorage()),
+    replays: emptyReplayStore(),
+    recorder: new ReplayRecorder(),
+    // The finish time of the ghost racing the current run, if any.
+    ghostTicks: null as number | null,
+    settingsOpen: false,
+    // The settings screen paused a game that was playing, so closing it resumes.
+    settingsPaused: false,
+    importReplay: null as ((text: string) => Promise<ImportOutcome>) | null,
   });
 
   const controlsRef = useRef<GameRuntimeControls | null>(null);
@@ -160,22 +213,26 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
     const l = live.current;
     const loadLevel = (levelId?: string, loadOptions?: LevelLoadOptions) => {
       const load = l.load;
-      if (!load) return;
+      // Not under the settings screen: the load would resume the game behind it.
+      if (!load || l.settingsOpen) return;
       // A load that a newer one replaced leaves the pause alone: the newer one resumes when it lands.
       load(levelId, loadOptions).then((latest) => { if (latest) setPhase(l.pause.resume()); }, (error) => console.warn('Failed to reload level:', error));
     };
+    const storage = browserStorage();
     controlsRef.current = {
       loadLevel,
       restart: () => loadLevel(l.currentLevelId, { cacheBust: true, restart: true }),
       selectLevel: (index) => {
         if (index >= 0 && index < l.levels.length) loadLevel(l.levels[index].id);
       },
-      switchCharacter: () => l.game?.switchCharacter(),
       togglePause: () => setPhase(l.pause.toggle()),
       resume: () => setPhase(l.pause.resume()),
       isPaused: () => l.pause.isPaused(),
       resetProgress: () => {
         clearProgress(browserStorage());
+        clearReplayStore(browserStorage());
+        l.replays = emptyReplayStore();
+        setReplays(l.replays);
         l.progress = emptyProgress();
         setFinishedCount(0);
         loadLevel(l.levels[0]?.id, { restart: true });
@@ -187,6 +244,42 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
       },
       resumeAudio: () => l.audio?.resumeContext(),
       dismissDialogue: () => setDialogue(null),
+      openSettings: () => {
+        if (l.settingsOpen) return;
+        l.settingsOpen = true;
+        l.settingsPaused = l.pause.phase() === 'playing';
+        setPhase(l.pause.pause());
+        setSettingsOpen(true);
+      },
+      closeSettings: () => {
+        if (!l.settingsOpen) return;
+        l.settingsOpen = false;
+        setSettingsOpen(false);
+        if (l.settingsPaused && l.pause.phase() === 'paused') setPhase(l.pause.resume());
+        l.settingsPaused = false;
+      },
+      pauseIfPlaying: () => setPhase(l.pause.pause()),
+      setBindings: (next) => {
+        l.bindings = next;
+        saveBindings(storage, next);
+        setBindingsState(next);
+      },
+      setGhostMode: (mode) => {
+        l.replays = withGhostMode(l.replays, mode);
+        saveReplayStore(storage, l.replays);
+        setReplays(l.replays);
+      },
+      importReplay: async (text) => {
+        const run = l.importReplay;
+        if (!run) return { ok: false, error: 'The game is still loading.' };
+        const outcome = await run(text);
+        if (outcome.ok) {
+          l.replays = withImportedReplay(l.replays, outcome.code, outcome.replay, outcome.ticks);
+          saveReplayStore(storage, l.replays);
+          setReplays(l.replays);
+        }
+        return outcome;
+      },
     };
   }
 
@@ -196,6 +289,7 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
     const l = live.current;
     let stopLoop: (() => void) | null = null;
     let game: Game | null = null;
+    let ghostRef: Ghost | null = null;
     let renderer: Renderer | null = null;
     // Set by cleanup. React StrictMode runs this effect twice in dev, and the first run's async init would
     // otherwise carry on as a second game + renderer on the same canvas (never resized, drawn over the live one).
@@ -203,7 +297,27 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
     const audio = new AudioManager();
     audio.setVolume(l.volume);
     l.audio = audio;
-    const input = new KeyboardInput();
+    l.bindings = loadBindings(browserStorage());
+    l.replays = loadReplayStore(browserStorage());
+    const keyboard = new KeyboardInput(actions, () => l.bindings.keyboard);
+    const gamepad = new GamepadInput(actions, () => l.bindings.gamepad);
+    // Pause and restart come from any device (keyboard, pad, touch) as actions. Escape closes the settings screen.
+    const stopShellActions = actions.onShellAction((action) => {
+      const c = controlsRef.current;
+      if (!c) return;
+      if (l.settingsOpen) {
+        if (action === 'pause') c.closeSettings();
+        return;
+      }
+      if (action === 'pause') c.togglePause(); else c.restart();
+    });
+    // A hidden tab (another tab, a locked phone, a minimised app) pauses a game in progress, and a pad is let go of.
+    const onVisibility = () => {
+      if (!document.hidden) return;
+      controlsRef.current?.pauseIfPlaying();
+      gamepad.reset();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
 
     // The observer only records the latest size; the game loop applies it right before drawing. Resizing a
     // canvas clears it, so doing that from the observer callback (after rAF) would present a blank frame.
@@ -228,12 +342,30 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
         l.progress = progress;
         saveProgress(storage, progress);
       };
+      // A second game for the ghost: raced from tick 0 of the same level, drawn pale beside the live dogs.
+      const ghost = new Ghost(wasmModule);
+      ghostRef = ghost;
       liveGame.setLevelCompleteCallback((results) => {
         const levelId = l.simLevelId;
         const run: MissionResult = { ...results };
         const previous = l.progress.bests[levelId] ?? null;
         remember(withCompleted(l.progress, levelId, run));
-        setCompletedRun({ run, best: l.progress.bests[levelId], previous });
+        // The run's keys, up to and including this tick: kept as the level's best when it started at the spawn and is
+        // faster than the stored one (the ghost of the next start), and offered as a code to copy either way.
+        const replay = l.recorder.toReplay();
+        l.recorder.clear();
+        let completedReplay: CompletedReplay | null = null;
+        if (replay) {
+          const code = encodeReplay(replay);
+          const offered = withBestReplay(l.replays, code, replay, run.ticks);
+          if (offered.improved) {
+            l.replays = offered.store;
+            saveReplayStore(storage, l.replays);
+            setReplays(l.replays);
+          }
+          completedReplay = { code, full: isFullRun(replay), newBest: offered.improved, ghostTicks: l.ghostTicks };
+        }
+        setCompletedRun({ run, best: l.progress.bests[levelId], previous, replay: completedReplay });
         setDialogue(null);
         setFinishedCount(completedCount(l.levels, l.progress));
         const route = resolveNextLevel(l.levels, levelId);
@@ -296,6 +428,21 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
           l.simLevelId = levelId;
           setCompletedRun(null);
         },
+        onSimLoaded: ({ levelId, level, checkpoint }) => {
+          // A press made before the load is not played into the new level (a key held through it stays held).
+          actions.discard();
+          const hash = isReplayable(level) ? levelHash(level) : null;
+          if (hash) l.recorder.begin({ levelId, levelHash: hash, checkpoint }); else l.recorder.clear();
+          // Race the stored replay the player chose, when it is of this very level and this version, and the run
+          // starts at the spawn (a ghost shares the live run's clock).
+          ghost.stop();
+          l.ghostTicks = null;
+          const source = hash ? ghostSource(l.replays, levelId) : null;
+          const decoded = source ? decodeReplay(source.code) : null;
+          if (source && decoded?.ok && hash && checkpoint === null && replayProblem(decoded.replay, { levelId, levelHash: hash }) === null) {
+            if (ghost.start(level, decoded.replay)) l.ghostTicks = source.ticks;
+          }
+        },
         onDialogue: (lines) => {
           l.dialogueLines = lines;
           setDialogue(null);
@@ -311,6 +458,21 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
       // Boot where the player left off: the first level not yet finished (the first entry when all are).
       await load(startingLevel(l.levels, l.progress)?.id);
       if (disposed) return;
+      // Import a pasted replay code: played in a scratch game, kept only if it finishes the level.
+      const loadCoreLevel = async (entry: LevelManifestEntry): Promise<CoreLevel | null> => {
+        try {
+          const response = await fetch(assetUrl(`levels/${entry.file}`));
+          return response.ok ? normalizeLevelData(await response.json()).coreLevel : null;
+        } catch {
+          return null;
+        }
+      };
+      l.importReplay = (text) => importReplayCode(text, {
+        levels: l.levels,
+        loadLevel: loadCoreLevel,
+        createGame: () => new wasmModule.Game(),
+        release: (scratch) => (scratch as Game).delete(),
+      });
       l.load = load;
       l.game = liveGame;
 
@@ -321,10 +483,13 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
         module: wasmModule,
         game: liveGame,
         renderer: liveRenderer,
-        input,
+        input: actions,
         assets,
         paused: () => l.pause.isPaused(),
         beforeFrame: applyPendingSize,
+        pollInputs: () => gamepad.poll(),
+        beforeTick: (bits) => l.recorder.push(bits),
+        ghost,
         overlay: (frame) => optionsRef.current.authoringOverlay(frame, canvas),
         cullDebug: () => optionsRef.current.cullDebug(),
         afterDraw: (frame) => {
@@ -349,18 +514,25 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
       stopObservingSize();
       stopLoop?.();
       renderer?.dispose();
-      input.dispose();
+      stopShellActions();
+      document.removeEventListener('visibilitychange', onVisibility);
+      keyboard.dispose();
+      gamepad.reset();
+      ghostRef?.dispose();
       audio.dispose();
       if (l.audio === audio) l.audio = null;
       l.load = null;
       l.game = null;
+      l.importReplay = null;
       game?.delete();
     };
-  }, []);
+    // `actions` is created once for the component's life (a ref), so the effect still runs once per mount.
+  }, [actions]);
 
   return {
-    state: { boot, audioStatus, phase, levels, currentLevelId, metadata, issues, finishedCount, volume, completedRun, dialogue },
+    state: { boot, audioStatus, phase, levels, currentLevelId, metadata, issues, finishedCount, volume, completedRun, dialogue, bindings, replays, settingsOpen },
     controls: controlsRef.current,
+    actions,
   };
 };
 

@@ -1,5 +1,6 @@
+import { useState } from 'react';
 import { formatMissionTime, type NextLevel } from '../../game/session';
-import type { CompletedRun } from '../useGameRuntime';
+import type { CompletedReplay, CompletedRun } from '../useGameRuntime';
 
 /** One results row: this run, and "best" (marked new when this run set it). */
 const ResultRow = ({ label, value, best, isNew, testId }: { label: string; value: string; best: string | null; isNew: boolean; testId: string }) => (
@@ -45,6 +46,30 @@ const MissionResults = ({ completed }: { completed: CompletedRun }) => {
   );
 };
 
+/** The run's replay: how it compares with the ghost, whether it was kept, and its code to copy. */
+const ReplayNote = ({ replay }: { replay: CompletedReplay }) => {
+  const [copied, setCopied] = useState<'no' | 'yes' | 'failed'>('no');
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(replay.code);
+      setCopied('yes');
+    } catch {
+      setCopied('failed');
+    }
+  };
+  return (
+    <div className="game-replay" data-testid="replay-note">
+      {replay.ghostTicks !== null && <div data-testid="ghost-time">Ghost: {formatMissionTime(replay.ghostTicks)}</div>}
+      {replay.newBest && <div data-testid="replay-new-best">New best run saved: it races you next time.</div>}
+      {!replay.full && <div>Resumed from a checkpoint: not kept as a best run.</div>}
+      <button type="button" data-testid="copy-replay" onClick={() => void copy()} className="game-overlay-button game-overlay-button--small">
+        {copied === 'yes' ? 'Copied' : 'Copy replay code'}
+      </button>
+      {copied === 'failed' && <textarea readOnly rows={2} value={replay.code} aria-label="Replay code" className="settings-code" onFocus={(e) => e.currentTarget.select()} />}
+    </div>
+  );
+};
+
 /**
  * The complete screen: the run's results, Reload, and Next when the manifest names a following level (the route never
  * wraps).
@@ -59,6 +84,7 @@ const LevelCompleteOverlay = ({ route, completed, onReload, onNext }: {
     <div className="game-overlay__stack">
       <div>Level Complete!</div>
       {completed && <MissionResults completed={completed} />}
+      {completed?.replay && <ReplayNote replay={completed.replay} />}
       {route.kind === 'end' && (
         <div data-testid="route-end" className="game-complete__route-end">That&apos;s the end of the route.</div>
       )}
