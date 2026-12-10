@@ -11,6 +11,7 @@
 //   Triggers.cpp    once-per-entry triggers (checkpoints, launchers), goals, the kill plane
 //   Courier.cpp     hazards, the payload and terminals
 
+#include <cstddef>
 #include <optional>
 #include <vector>
 
@@ -65,6 +66,36 @@ struct PlayerBody {
     bool grounded = false;  // the last update's vertical move ended resting on a platform top
 };
 
+// One dog: its body and everything the rules keep per body. A level has one (C switches its character) or, with a
+// partner spawn, two (C swaps which one the keys drive; the other gets no input and stays where it is, physics on).
+struct Dog {
+    PlayerBody body;
+    CharacterType character = CharacterType::Bolts;
+    AbilityState abilityState = AbilityState::Ready;
+    float abilityActiveTimer = 0.0f;
+    float abilityCooldownTimer = 0.0f;
+
+    float targetVelocityX = 0.0f;  // set by handleInput for the driven dog; always 0 for the idle one
+    float coyoteTimer = 0.0f;
+    float jumpBufferTimer = 0.0f;
+    bool jumpBuffered = false;  // pressed within the last JUMP_BUFFER_TIME and not yet used
+    bool jumpCutArmed = false;  // a jump is rising: releasing the key cuts it. A launch disarms it.
+
+    int groundPlatform = -1;  // platform the last vertical resolve landed on, or -1
+    // A mover that ended its move still overlapping this dog (it pushed them into something static, or a blocked
+    // rider): ignored by this dog's own resolves until the overlap ends, so a squeeze never pops them across a
+    // platform. Indexed like the platforms.
+    std::vector<bool> moverGhost;
+    TriggerContacts checkpointContacts;
+    TriggerContacts launcherContacts;
+    // The level spawn (or the partner spawn, or where the dog stood when a spawn-less level loaded), then the latest
+    // checkpoint.
+    Vec2 respawnPoint{0.0f, 0.0f};
+
+    AnimationState animation{PlayerState::Idle, 0, false};
+    float animationTimer = 0.0f;
+};
+
 class Simulation {
 public:
     // Longest step update() will take; the game always passes exactly 1/60 s.
@@ -73,7 +104,8 @@ public:
     void loadLevel(const LevelSpec& level);
 
     // Latch the held keys for the next update(): horizontal target and facing, jump press (buffered) and release
-    // (jump cut), ability press (immediately: uses a terminal if Volts overlaps an unused one, else useAbility).
+    // (jump cut), ability press (immediately: uses a terminal if Volts overlaps an unused one, else useAbility). They
+    // drive the active dog only.
     void handleInput(const InputState& input);
 
     // One fixed tick. Order: buffered/coyote jump, horizontal acceleration, ability and buffer timers, gravity,
@@ -83,7 +115,7 @@ public:
     // patrol + hazard overlap and the kill plane (respawn), checkpoints, payload pickup/carry, animation, camera, goals.
     // Launchers run after collision so a pad fires from a resolved position, and before hazards so a pad and a
     // hazard in the same box have a defined winner: the launch happens, then the hazard still respawns the player
-    // if they still overlap.
+    // if they still overlap. With two dogs each per-dog step runs for dog 0 then dog 1; world steps run once.
     void update(float deltaTime);
 
     void useAbility();
@@ -102,12 +134,26 @@ public:
     // Move the events produced since the last drain into `out` (cleared first). Game drains after every call.
     void drainEvents(std::vector<SimEvent>& out);
 
-    const PlayerBody& player() const { return player_; }
+    // The active dog (the one the keys drive) and its state.
+    const PlayerBody& player() const { return activeDog().body; }
+    const AnimationState& animation() const { return activeDog().animation; }
+    int groundPlatform() const { return activeDog().groundPlatform; }
+    const Vec2& respawnPoint() const { return activeDog().respawnPoint; }
+    float coyoteTimer() const { return activeDog().coyoteTimer; }
+    CharacterType character() const { return activeDog().character; }
+    AbilityState abilityState() const { return activeDog().abilityState; }
+    float abilityCooldownPercent() const { return cooldownPercent(activeDog()); }
+    float moveSpeed() const { return moveSpeed(activeDog()); }
+    float jumpStrength() const { return jumpStrength(activeDog()); }
+    static float cooldownPercent(const Dog& dog);  // 0..1 while cooling down, 1 while active, 0 when ready
+
+    const std::vector<Dog>& dogs() const { return dogs_; }  // one, or two with a partner
+    std::size_t activeIndex() const { return active_; }
+    const Dog& activeDog() const { return dogs_[active_]; }
+
     const Vec2& camera() const { return camera_; }
-    const AnimationState& animation() const { return animation_; }
     const std::vector<Platform>& platforms() const { return platforms_; }  // movers at their current position
     const std::vector<Mover>& movers() const { return movers_; }            // ascending platform index
-    int groundPlatform() const { return groundPlatform_; }  // platform the last vertical resolve landed on, or -1
     const PlatformGrid& platformGrid() const { return platformGrid_; }
     const std::vector<Platform>& goals() const { return goals_; }
     const std::vector<Platform>& checkpoints() const { return checkpoints_; }
@@ -116,58 +162,58 @@ public:
     const std::optional<Payload>& payload() const { return payload_; }
     const std::vector<Terminal>& terminals() const { return terminals_; }
     const std::vector<Launcher>& launchers() const { return launchers_; }
-    const Vec2& respawnPoint() const { return respawnPoint_; }
     std::optional<float> killY() const { return killY_; }  // the kill plane in force (explicit or derived), if any
-    float coyoteTimer() const { return coyoteTimer_; }
-    CharacterType character() const { return character_; }
-    AbilityState abilityState() const { return abilityState_; }
-    float abilityCooldownPercent() const;  // 0..1 while cooling down, 1 while active, 0 when ready
-    float moveSpeed() const;
-    float jumpStrength() const;
 
 private:
-    void emit(SimEventType type, int index = -1);
-    bool tryBufferedJump();
-    void applyHorizontalAcceleration(float dt);
-    void updateAbilityTimers(float dt);
-    void decayJumpBuffer(float dt);
-    void applyGravity(float dt);
-    void moveVertical(float dt);
-    bool resolveVertical(float previousBottom, bool includeMovers);
-    bool resolveHorizontal(bool includeMovers);
-    bool pushOutVertical(int index, const Platform& platform, float previousBottom);
-    bool pushOutHorizontal(const Platform& platform);
-    int verticalSubsteps(float move) const;
+    Dog& driven() { return dogs_[active_]; }
+    static float moveSpeed(const Dog& dog);
+    static float jumpStrength(const Dog& dog);
+    void emit(const Dog& dog, SimEventType type, int index = -1);
+    void useAbility(Dog& dog);
+    void resetMotion(Dog& dog);
+    bool tryBufferedJump(Dog& dog);
+    void applyHorizontalAcceleration(Dog& dog, float dt);
+    void updateAbilityTimers(Dog& dog, float dt);
+    void decayJumpBuffer(Dog& dog, float dt);
+    void applyGravity(Dog& dog, float dt);
+    void moveVertical(Dog& dog, float dt);
+    bool resolveVertical(Dog& dog, float previousBottom, bool includeMovers);
+    bool resolveHorizontal(Dog& dog, bool includeMovers);
+    bool pushOutVertical(Dog& dog, int index, const Platform& platform, float previousBottom);
+    bool pushOutHorizontal(Dog& dog, const Platform& platform);
+    int verticalSubsteps(const Dog& dog, float move) const;
     int carrySubsteps(const Vec2& move) const;
-    void moveHorizontal(float dt);
-    template <typename Push> bool resolvePlatforms(bool includeMovers, Push push);
+    void moveHorizontal(Dog& dog, float dt);
+    template <typename Push> bool resolvePlatforms(Dog& dog, bool includeMovers, Push push);
     void buildMovers();
     void moveMovers(float dt);
-    void carryRider(const Vec2& step, bool& blockedX, bool& blockedY);
-    bool hasStaticFooting();
-    void pushPlayer(int index, const Vec2& previousPosition, const Vec2& step);
-    bool overlapsPlatform(const Platform& platform) const;
-    void updateLaunchers();
-    void syncTriggerContact();
-    void clearContacts();
-    void updateGroundState(bool wasGrounded, float dt);
-    void updateAnimation(float dt);
+    void carryRider(Dog& dog, const Vec2& step, bool& blockedX, bool& blockedY);
+    bool hasStaticFooting(const Dog& dog);
+    void pushPlayer(Dog& dog, int index, const Vec2& previousPosition, const Vec2& step);
+    bool overlapsPlatform(const Dog& dog, const Platform& platform) const;
+    void updateLaunchers(Dog& dog);
+    void syncTriggerContact(Dog& dog);
+    void clearContacts(Dog& dog);
+    void updateGroundState(Dog& dog, bool wasGrounded, float dt);
+    void updateAnimation(Dog& dog, float dt);
     void updateCamera(float dt);
     void clampCamera();
     void checkGoals();
-    void updateCheckpoints();
+    void updateCheckpoints(Dog& dog);
     void snapCamera();
-    void startCooldown();
-    bool tryUseTerminal();
+    void startCooldown(Dog& dog);
+    bool tryUseTerminal(Dog& dog);
     void moveHazards(float dt);
-    bool touchingHazard() const;
-    bool fellOutOfLevel() const;
-    void respawn();
+    bool touchingHazard(const Dog& dog) const;
+    bool fellOutOfLevel(const Dog& dog) const;
+    void respawn(Dog& dog);
     void resetCourier(const LevelSpec& level);
-    void updatePayload();
-    bool touches(const Vec2& position, const Vec2& size) const;  // strict overlap with the player: the trigger test
+    void updatePayload(Dog& dog);
+    static bool touches(const Dog& dog, const Vec2& position, const Vec2& size);  // strict overlap: the trigger test
 
-    PlayerBody player_;
+    std::vector<Dog> dogs_ = std::vector<Dog>(1);
+    std::size_t active_ = 0;
+
     Vec2 camera_{0.0f, 0.0f};
     CameraTuning cameraTuning_;
     std::optional<LevelBounds> bounds_;
@@ -178,15 +224,9 @@ private:
     std::vector<int> candidates_;     // scratch for platformGrid_ queries
     std::vector<Mover> movers_;
     std::vector<int> moverIndices_;   // movers_[i].platform, ascending: merged into every query that includes movers
-    // A mover that ended its move still overlapping the player (it pushed them into something static, or a blocked
-    // rider): ignored by the player's own resolves until the overlap ends, so a squeeze never pops them across a
-    // platform. Indexed like platforms_.
-    std::vector<bool> moverGhost_;
-    int groundPlatform_ = -1;
     std::vector<Platform> goals_;
     std::vector<bool> goalReached_;
     std::vector<Platform> checkpoints_;
-    TriggerContacts checkpointContacts_;
     int activeCheckpoint_ = -1;
     float minPlatformHalfHeight_ = 0.0f;
     float minPlatformHalfWidth_ = 0.0f;
@@ -194,23 +234,9 @@ private:
     std::optional<Payload> payload_;
     std::vector<Terminal> terminals_;
     std::vector<Launcher> launchers_;
-    TriggerContacts launcherContacts_;
-    Vec2 respawnPoint_{0.0f, 0.0f};  // the level spawn (or where the player stood when a spawn-less level loaded), then the latest checkpoint
 
-    AnimationState animation_{PlayerState::Idle, 0, false};
-    float animationTimer_ = 0.0f;
-
-    float targetVelocityX_ = 0.0f;
-    float coyoteTimer_ = 0.0f;
-    float jumpBufferTimer_ = 0.0f;
-    bool jumpBuffered_ = false;  // pressed within the last JUMP_BUFFER_TIME and not yet used
+    // Keyboard latches: they belong to the keys, not to a dog.
     bool jumpHeld_ = false;
-    bool jumpCutArmed_ = false;  // a jump is rising: releasing the key cuts it. A launch disarms it.
-
-    CharacterType character_ = CharacterType::Bolts;
-    AbilityState abilityState_ = AbilityState::Ready;
-    float abilityActiveTimer_ = 0.0f;
-    float abilityCooldownTimer_ = 0.0f;
     bool abilityKeyHeld_ = false;
     bool inputResync_ = false;  // set by resyncInput(): the next handleInput() only records the held keys
 

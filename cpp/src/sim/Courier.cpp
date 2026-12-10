@@ -32,16 +32,16 @@ void Simulation::resetCourier(const LevelSpec& level) {
     for (Terminal& terminal : terminals_) terminal.used = false;
 }
 
-bool Simulation::tryUseTerminal() {
-    if (character_ != CharacterType::Volts) return false;
+bool Simulation::tryUseTerminal(Dog& dog) {
+    if (dog.character != CharacterType::Volts) return false;
     for (Terminal& terminal : terminals_) {
         if (terminal.used) continue;
-        if (!touches(terminal.position, terminal.size)) continue;
+        if (!touches(dog, terminal.position, terminal.size)) continue;
         terminal.used = true;
         if (terminal.targetHazard >= 0 && static_cast<std::size_t>(terminal.targetHazard) < hazards_.size()) {
             hazards_[static_cast<std::size_t>(terminal.targetHazard)].enabled = false;
         }
-        emit(SimEventType::TerminalUsed);
+        emit(dog, SimEventType::TerminalUsed);
         return true;
     }
     return false;
@@ -62,23 +62,23 @@ void Simulation::moveHazards(float dt) {
     }
 }
 
-bool Simulation::touchingHazard() const {
+bool Simulation::touchingHazard(const Dog& dog) const {
     for (const Hazard& hazard : hazards_) {
-        if (hazard.enabled && touches(hazard.position, hazard.size)) return true;
+        if (hazard.enabled && touches(dog, hazard.position, hazard.size)) return true;
     }
     return false;
 }
 
-void Simulation::updatePayload() {
+void Simulation::updatePayload(Dog& dog) {
     if (!payload_) return;
     Payload& payload = *payload_;
-    if (!payload.carried && touches(payload.position, payload.size)) {
+    if (!payload.carried && touches(dog, payload.position, payload.size)) {
         payload.carried = true;
-        emit(SimEventType::PayloadPickedUp);
+        emit(dog, SimEventType::PayloadPickedUp);
     }
     if (payload.carried) {
         // Resting on top of the collision box, centred. Cosmetic only: a carried payload collides with nothing.
-        payload.position.x = player_.position.x;
-        payload.position.y = player_.position.y + (player_.size.y + payload.size.y) * 0.5f;
+        payload.position.x = dog.body.position.x;
+        payload.position.y = dog.body.position.y + (dog.body.size.y + payload.size.y) * 0.5f;
     }
 }

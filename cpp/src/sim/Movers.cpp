@@ -56,8 +56,9 @@ void Simulation::buildMovers() {
 // The same rule for one tick of a mover, on both axes (half-width + thinnest half-width for x), so neither the
 // mover nor a rider it carries can skip across a thin platform or the player.
 int Simulation::carrySubsteps(const Vec2& move) const {
-    const float maxY = 0.5f * (0.5f * player_.size.y + minPlatformHalfHeight_);
-    const float maxX = 0.5f * (0.5f * player_.size.x + minPlatformHalfWidth_);
+    const Vec2& size = dogs_.front().body.size;  // every dog has the same body
+    const float maxY = 0.5f * (0.5f * size.y + minPlatformHalfHeight_);
+    const float maxX = 0.5f * (0.5f * size.x + minPlatformHalfWidth_);
     const float steps = std::max(maxX > 0.0f ? std::abs(move.x) / maxX : 0.0f,
                                  maxY > 0.0f ? std::abs(move.y) / maxY : 0.0f);
     if (!(steps > 1.0f)) return 1;
@@ -85,47 +86,53 @@ void Simulation::moveMovers(float dt) {
         const Vec2 end = pointOnPath(mover);
         const Vec2 delta{end.x - start.x, end.y - start.y};
         const int steps = carrySubsteps(delta);
-        bool blockedX = false;
-        bool blockedY = false;
+        // Per dog (at most two): whether a wall or ceiling has stopped that rider's carry on this axis this tick.
+        bool blockedX[2] = {false, false};
+        bool blockedY[2] = {false, false};
         for (int i = 1; i <= steps; ++i) {
             const Vec2 previous = platforms_[index].position;
             const float t = static_cast<float>(i) / static_cast<float>(steps);
             platforms_[index].position = (i == steps) ? end : Vec2{start.x + delta.x * t, start.y + delta.y * t};
             const Vec2 step{platforms_[index].position.x - previous.x, platforms_[index].position.y - previous.y};
-            if (player_.grounded && groundPlatform_ == mover.platform) {
-                carryRider(step, blockedX, blockedY);
-            } else {
-                pushPlayer(mover.platform, previous, step);
+            for (std::size_t d = 0; d < dogs_.size(); ++d) {
+                Dog& dog = dogs_[d];
+                if (dog.body.grounded && dog.groundPlatform == mover.platform) {
+                    carryRider(dog, step, blockedX[d], blockedY[d]);
+                } else {
+                    pushPlayer(dog, mover.platform, previous, step);
+                }
             }
         }
         const Platform& platform = platforms_[index];
-        moverGhost_[index] = !platform.oneWay && overlapsPlatform(platform);
+        for (Dog& dog : dogs_) dog.moverGhost[index] = !platform.oneWay && overlapsPlatform(dog, platform);
     }
 }
 
 // Whether the player's feet also rest on a static platform (solid or one-way): the dock a mover slid into, the end of
 // a floor. Such a rider is not dragged sideways by the mover; they are standing on solid ground as well.
-bool Simulation::hasStaticFooting() {
-    const float bottom = player_.position.y - player_.size.y * 0.5f;
-    platformGrid_.query(player_.position, player_.size, candidates_);
+bool Simulation::hasStaticFooting(const Dog& dog) {
+    const PlayerBody& body = dog.body;
+    const float bottom = body.position.y - body.size.y * 0.5f;
+    platformGrid_.query(body.position, body.size, candidates_);
     for (const int index : candidates_) {
         const Platform& platform = platforms_[static_cast<std::size_t>(index)];
         const float top = platform.position.y + platform.size.y * 0.5f;
-        const float overlapX = (player_.size.x + platform.size.x) * 0.5f - std::abs(player_.position.x - platform.position.x);
+        const float overlapX = (body.size.x + platform.size.x) * 0.5f - std::abs(body.position.x - platform.position.x);
         if (overlapX > CONTACT_EPSILON && std::abs(bottom - top) <= FOOTING_TOLERANCE) return true;
     }
     return false;
 }
 
-void Simulation::carryRider(const Vec2& step, bool& blockedX, bool& blockedY) {
-    if (!blockedX && step.x != 0.0f && !hasStaticFooting()) {
-        player_.position.x += step.x;
-        if (resolveHorizontal(false)) blockedX = true;
+void Simulation::carryRider(Dog& dog, const Vec2& step, bool& blockedX, bool& blockedY) {
+    PlayerBody& body = dog.body;
+    if (!blockedX && step.x != 0.0f && !hasStaticFooting(dog)) {
+        body.position.x += step.x;
+        if (resolveHorizontal(dog, false)) blockedX = true;
     }
     if (!blockedY && step.y != 0.0f) {
-        const float previousBottom = player_.position.y - player_.size.y * 0.5f;
-        player_.position.y += step.y;
-        if (resolveVertical(previousBottom, false)) blockedY = true;
+        const float previousBottom = body.position.y - body.size.y * 0.5f;
+        body.position.y += step.y;
+        if (resolveVertical(dog, previousBottom, false)) blockedY = true;
     }
 }
 
@@ -133,18 +140,19 @@ void Simulation::carryRider(const Vec2& step, bool& blockedX, bool& blockedY) {
 // pushes them out along its larger motion axis (up: onto its top, grounded unless they are rising), then static
 // platforms resolve them; whatever overlap is left is the ghost's business. A one-way only picks up a player whose
 // feet were at or above its top before this step.
-void Simulation::pushPlayer(int index, const Vec2& previous, const Vec2& step) {
+void Simulation::pushPlayer(Dog& dog, int index, const Vec2& previous, const Vec2& step) {
+    PlayerBody& body = dog.body;
     const Platform& platform = platforms_[static_cast<std::size_t>(index)];
-    if (moverGhost_[static_cast<std::size_t>(index)] || !overlapsPlatform(platform)) return;
+    if (dog.moverGhost[static_cast<std::size_t>(index)] || !overlapsPlatform(dog, platform)) return;
     if (step.x == 0.0f && step.y == 0.0f) return;
-    const float bottom = player_.position.y - player_.size.y * 0.5f;
-    const float reachY = (player_.size.y + platform.size.y) * 0.5f;
+    const float bottom = body.position.y - body.size.y * 0.5f;
+    const float reachY = (body.size.y + platform.size.y) * 0.5f;
     const auto putOnTop = [&]() {
-        player_.position.y = platform.position.y + reachY;
-        if (player_.velocity.y <= 0.0f) {
-            player_.velocity.y = 0.0f;
-            player_.grounded = true;
-            groundPlatform_ = index;
+        body.position.y = platform.position.y + reachY;
+        if (body.velocity.y <= 0.0f) {
+            body.velocity.y = 0.0f;
+            body.grounded = true;
+            dog.groundPlatform = index;
         }
     };
     if (platform.oneWay) {
@@ -156,13 +164,13 @@ void Simulation::pushPlayer(int index, const Vec2& previous, const Vec2& step) {
         if (step.y > 0.0f) {
             putOnTop();
         } else {
-            player_.position.y = platform.position.y - reachY;
-            if (player_.velocity.y > 0.0f) player_.velocity.y = 0.0f;
+            body.position.y = platform.position.y - reachY;
+            if (body.velocity.y > 0.0f) body.velocity.y = 0.0f;
         }
-        resolveVertical(bottom, false);
+        resolveVertical(dog, bottom, false);
     } else {
-        const float reachX = (player_.size.x + platform.size.x) * 0.5f;
-        player_.position.x = platform.position.x + (step.x > 0.0f ? reachX : -reachX);
-        resolveHorizontal(false);
+        const float reachX = (body.size.x + platform.size.x) * 0.5f;
+        body.position.x = platform.position.x + (step.x > 0.0f ? reachX : -reachX);
+        resolveHorizontal(dog, false);
     }
 }
