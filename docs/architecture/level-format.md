@@ -359,7 +359,7 @@ Kept in the browser only, under the key `bolts-and-volts:progress:v2`: `{ "compl
 
 ### Pause
 
-`Escape` toggles a pause: no input or ticks reach the simulation, the last snapshot keeps drawing under a small overlay. Reaching a goal pauses too, on the complete screen, where `Escape` does nothing; Reload, Next, the dropdown and `1`-`9` end the pause. `C` is ignored while paused.
+`Escape` (or the Start button, or the touch pause button) toggles a pause: no input or ticks reach the simulation, the last snapshot keeps drawing under a small overlay. A tab that goes to the background pauses too, and stays paused when it comes back until Resume. Reaching a goal pauses too, on the complete screen, where `Escape` does nothing; Reload, Next, the dropdown and `1`-`9` end the pause. A press made while paused (`C`, a jump) is dropped, not saved for the resume.
 
 ## Minimal working example
 

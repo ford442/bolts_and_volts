@@ -23,7 +23,8 @@ test('H shows the authoring HUD with world coordinates under the mouse', async (
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.keyboard.press('h');
   await expect(hud).toBeVisible();
-  await expect(hud).toContainText('mouse  0.00, 0.00');
+  // The canvas box is not a whole number of pixels (it fits the window), so the centre can be a pixel off.
+  await expect(hud).toContainText(/mouse {2}-?0\.0[0-2], -?0\.0[0-2]/);
 
   // 1 world unit == width/10 screen pixels, so +2 units right / +1 unit up from the centre:
   await page.mouse.move(box.x + box.width / 2 + box.width / 5, box.y + box.height / 2 - box.width / 10);
