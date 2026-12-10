@@ -1,8 +1,12 @@
+import { readEditRequest } from '../lib/editMode';
 import GameCanvas from './GameCanvas';
 import './App.css';
 
+// The level editor takes the whole window (no title or footer).
+const editing = readEditRequest(window.location.search).edit;
+
 const App = () => (
-  <div className="app">
+  <div className={editing ? 'app app--editor' : 'app'}>
     <h1 className="app__title">Bolts &amp; Volts</h1>
     <div className="app__stage">
       <GameCanvas />

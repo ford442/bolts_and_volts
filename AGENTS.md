@@ -132,6 +132,10 @@ native tests, since the e2e suite stubs WASM.
   touch buttons. One-shot keys take plain presses only (no Ctrl/Meta/Alt, no
   auto-repeat: `isPlainPress`), and Space/arrows are always the game's:
   `KeyboardInput` cancels their browser default, whatever has focus.
+- Level editor: `?edit` (or `?edit=<level id>`) opens the in-app editor, a lazy
+  chunk (`src/editor/`) drawn through the game loop's `decorate` hook; levels
+  also travel as `#level=bvl1.…` links (`src/lib/levelShare.ts`, strict limits,
+  bundled images only). See `docs/architecture/level-editor.md`.
 - The app is a PWA (`vite-plugin-pwa`, production build only): the service
   worker precaches `public/`, the WASM and the bundle, so keep the asset budget
   honest (`npm run check:assets`); a new version waits until the game is next

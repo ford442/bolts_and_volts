@@ -27,8 +27,12 @@ export class Renderer {
   private readonly programs: Programs;
   private readonly textures: TextureStore;
   private readonly composer: SceneComposer;
-  // World-space view and the sprite projection, rebuilt on resize (never per sprite).
+  // World-space view and the sprite projection, rebuilt on resize or zoom (never per sprite).
   private view = { worldWidth: VIEW_WORLD_WIDTH, worldHeight: VIEW_WORLD_WIDTH };
+  // World units across the canvas: the scene's `viewWidth` (the game's is fixed; the level editor zooms).
+  private viewWidth = VIEW_WORLD_WIDTH;
+  // One 1x1 texture per overlay-quad colour, made on first use (re-uploaded after a context restore like any other).
+  private readonly solids = new Map<number, TextureObject>();
   private readonly projection = new Float32Array(16);
   // Backing-store pixels per CSS pixel; lets overlay lines keep a constant on-screen thickness at any DPR.
   private pixelRatio = 1;
@@ -78,7 +82,17 @@ export class Renderer {
       // Paint order: sprites batched before this layer must land first.
       this.flush();
       this.programs.drawParallax(layer, this.camera, this.context.canvas, this.drawStats);
-    });
+    }, (color) => this.solidColor(color));
+  }
+
+  /** The texture of an `OverlayQuad` colour (0xRRGGBBAA). */
+  private solidColor(color: number): TextureObject {
+    let texture = this.solids.get(color);
+    if (!texture) {
+      texture = this.textures.solid([(color >>> 24) & 255, (color >>> 16) & 255, (color >>> 8) & 255, color & 255]);
+      this.solids.set(color, texture);
+    }
+    return texture;
   }
 
   /** Programs, geometry, one-time state and the projection: at construction and again after a context restore. */
@@ -126,8 +140,9 @@ export class Renderer {
   private updateViewport() {
     const { width, height } = this.context.canvas;
     this.context.gl.viewport(0, 0, width, height);
-    // World policy: VIEW_WORLD_WIDTH units across the backing-store width, height follows the aspect (no letterboxing).
-    const worldWidth = VIEW_WORLD_WIDTH;
+    // World policy: `viewWidth` (VIEW_WORLD_WIDTH in play) units across the backing-store width, height follows the
+    // aspect (no letterboxing).
+    const worldWidth = this.viewWidth;
     const worldHeight = worldWidth / (width / height);
     this.view = { worldWidth, worldHeight };
     this.projection.set([2.0 / worldWidth, 0, 0, 0, 0, 2.0 / worldHeight, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1]);
@@ -163,6 +178,10 @@ export class Renderer {
     this.composer.resetCullStats();
     if (this.context.isLost()) return;
     const gl = this.context.gl;
+    if (scene.viewWidth !== this.viewWidth && scene.viewWidth > 0) {
+      this.viewWidth = scene.viewWidth;
+      this.updateViewport();
+    }
     this.camera = scene.camera;
     gl.clearColor(...CLEAR_COLOR);
     gl.clear(gl.COLOR_BUFFER_BIT);

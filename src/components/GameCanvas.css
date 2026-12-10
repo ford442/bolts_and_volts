@@ -186,6 +186,43 @@ button.game-control {
   color: #0ff;
 }
 
+/* Something to tell the player that is not a level issue (a shared link that would not open). */
+.game-notice {
+  left: 50%;
+  top: max(52px, env(safe-area-inset-top));
+  transform: translateX(-50%);
+  z-index: 32;
+  max-width: 60%;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: #fff;
+  background: rgba(150, 100, 0, 0.92);
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+a.game-control--link {
+  padding: 2px 6px;
+  font-size: 11px;
+  text-decoration: none;
+}
+
+/* --- the level editor (?edit) ------------------------------------------------------------------------------------- */
+
+/* The game's own panels make way for the editor's; while playtesting, the level info and touch buttons come back. */
+.game-root--editor .game-controls,
+.game-root--editor .game-level-id,
+.game-root--editing .game-level-info,
+.game-root--editing .touch-controls {
+  display: none;
+}
+.game-root--editor .game-canvas {
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
+}
+
 /* --- full-screen overlays ----------------------------------------------------------------------------------------- */
 
 .game-overlay {

@@ -1,6 +1,6 @@
 import type { CatView, FlagBox, ParticleView, PlayerAnimation } from '../game/snapshot';
 import { AbilityState, CatState } from '../game/snapshot';
-import type { AuthoringOverlay } from '../lib/authoring';
+import { VIEW_WORLD_WIDTH, type AuthoringOverlay } from '../lib/authoring';
 import { boxOverlapsRect, CULL_DEBUG_INSET, CULL_MARGIN, emptyCullStats, insetRect, visibleRect, type CullStats, type Rect } from '../lib/culling';
 import type { DecorLayerName } from '../lib/levelData';
 import { paintAuthoringOverlay, paintCullRect, QuadPainter, type OverlayTextures } from './overlays';
@@ -110,9 +110,17 @@ export type ScenePartner = {
 /** The dogs of a recorded run replayed beside the live one (`Ghost`): same sheet, drawn pale and translucent. */
 export type SceneGhost = ScenePartner;
 
+/**
+ * A solid rectangle drawn over everything else, in world units: the level editor's outlines, grips, paths and arcs.
+ * `color` is 0xRRGGBBAA.
+ */
+export type OverlayQuad = { x: number; y: number; w: number; h: number; color: number };
+
 /** Everything one frame draws. The game loop keeps one and refreshes its fields every frame. */
 export type Scene = {
   camera: Vec2;
+  /** World units across the canvas (the game shows `VIEW_WORLD_WIDTH`; the level editor zooms). */
+  viewWidth: number;
   backgroundLayers: readonly BackgroundLayer[];
   decorLayers: DecorLayers;
   platforms: readonly (Box & { oneWay?: boolean; breakable?: boolean })[];
@@ -134,10 +142,13 @@ export type Scene = {
   authoring: AuthoringOverlay | null;
   /** Shrink the cull rect inside the screen and outline it. */
   cullDebug: boolean;
+  /** Painted last, over the authoring overlay. */
+  quads: readonly OverlayQuad[];
 };
 
 export const emptyScene = (): Scene => ({
   camera: { x: 0, y: 0 },
+  viewWidth: VIEW_WORLD_WIDTH,
   backgroundLayers: [],
   decorLayers: emptyDecorLayers(),
   platforms: [],
@@ -161,6 +172,7 @@ export const emptyScene = (): Scene => ({
   particles: [],
   authoring: null,
   cullDebug: false,
+  quads: [],
 });
 
 /** Solid colours the composer draws with (the renderer creates them). */
@@ -204,10 +216,13 @@ export class SceneComposer {
 
   private readonly textures: SceneTextures;
   private readonly drawParallax: (layer: ParallaxBackgroundLayer) => void;
+  private readonly solidColor: (color: number) => TextureObject;
 
-  constructor(textures: SceneTextures, drawParallax: (layer: ParallaxBackgroundLayer) => void) {
+  /** `solidColor` gives the 1x1 texture of an `OverlayQuad` colour (the renderer keeps one per colour). */
+  constructor(textures: SceneTextures, drawParallax: (layer: ParallaxBackgroundLayer) => void, solidColor: (color: number) => TextureObject) {
     this.textures = textures;
     this.drawParallax = drawParallax;
+    this.solidColor = solidColor;
   }
 
   /** Zero the counters (a frame that draws nothing). */
@@ -357,6 +372,7 @@ export class SceneComposer {
     if (scene.authoring) {
       paintAuthoringOverlay(this.painter, scene.authoring, { camera, ...view }, platforms, platformVisible, textures);
     }
+    for (const quad of scene.quads) this.painter.fillRect(quad.x, quad.y, quad.w, quad.h, this.solidColor(quad.color));
     if (scene.cullDebug) paintCullRect(this.painter, cullRect, view.px, textures.snap);
   }
 

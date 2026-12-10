@@ -75,14 +75,14 @@ export const createLevelLoader = (deps: LevelLoaderDeps) => {
 
   const forgetCheckpoint = (levelId: string) => deps.saveProgress(withCheckpoint(deps.progress(), levelId, undefined));
 
-  const load = async (targetLevelId?: string, options: LevelLoadOptions = {}): Promise<boolean> => {
-    const { cacheBust = false, restart = false } = options;
+  /**
+   * The work after the level JSON is in hand: validate (report only), normalize, hand it to the simulation, resume the
+   * saved checkpoint, swap the scene geometry and textures, report the metadata.
+   */
+  const begin = (target: LevelManifestEntry, levelUrl: string) => {
     const isCurrent = loads.begin();
     const stale = () => !isCurrent() || deps.disposed();
-    const target = resolveLevelEntry(deps.levels(), targetLevelId);
     deps.onTarget(target.id);
-    const baseUrl = assetUrl(`levels/${target.file}`);
-    const levelUrl = cacheBust ? `${baseUrl}?ts=${now()}` : baseUrl;
     const levelLabel = `${target.id} (${target.file})`;
     const manifestMetadata: LevelMetadata = {
       id: target.id,
@@ -104,16 +104,13 @@ export const createLevelLoader = (deps: LevelLoaderDeps) => {
       deps.onMetadata(manifestMetadata);
       return true;
     };
+    const fail = (error: unknown): Promise<boolean> | boolean => {
+      if (stale()) return false;
+      reportFailure('Error loading level (invalid JSON syntax, or a background texture failed to load). Falling back to the default background.', error);
+      return fallBack();
+    };
 
-    try {
-      const response = await deps.fetch(levelUrl);
-      if (stale()) return false;
-      if (!response.ok) {
-        reportFailure(`Failed to fetch ${levelUrl}: HTTP ${response.status}. Loading default background and no level data.`);
-        return await fallBack();
-      }
-      const levelObj = await response.json();
-      if (stale()) return false;
+    const apply = async (levelObj: unknown, restart: boolean): Promise<boolean> => {
       // Validation only reports; the lenient normalizer still decides what loads.
       const issues = validateLevel(levelObj);
       reportLevelIssues(levelLabel, issues);
@@ -150,12 +147,43 @@ export const createLevelLoader = (deps: LevelLoaderDeps) => {
         author: isRecord(levelObj) && typeof levelObj.author === 'string' ? levelObj.author : (target.author ?? ''),
       });
       return true;
+    };
+
+    return { stale, levelUrl, reportFailure, fallBack, fail, apply };
+  };
+
+  const load = async (targetLevelId?: string, options: LevelLoadOptions = {}): Promise<boolean> => {
+    const { cacheBust = false, restart = false } = options;
+    const target = resolveLevelEntry(deps.levels(), targetLevelId);
+    const baseUrl = assetUrl(`levels/${target.file}`);
+    const run = begin(target, cacheBust ? `${baseUrl}?ts=${now()}` : baseUrl);
+    try {
+      const response = await deps.fetch(run.levelUrl);
+      if (run.stale()) return false;
+      if (!response.ok) {
+        run.reportFailure(`Failed to fetch ${run.levelUrl}: HTTP ${response.status}. Loading default background and no level data.`);
+        return await run.fallBack();
+      }
+      const levelObj = await response.json();
+      if (run.stale()) return false;
+      return await run.apply(levelObj, restart);
     } catch (error) {
-      if (stale()) return false;
-      reportFailure('Error loading level (invalid JSON syntax, or a background texture failed to load). Falling back to the default background.', error);
-      return fallBack();
+      return run.fail(error);
     }
   };
 
-  return { load };
+  /**
+   * Load a level that is not a manifest file (the editor's draft, a shared link): `entry` names it (its `file` only
+   * labels messages). It goes through the same validation and normalization as a file, and the same latest-wins rule.
+   */
+  const loadData = async (levelObj: unknown, entry: LevelManifestEntry): Promise<boolean> => {
+    const run = begin(entry, entry.file);
+    try {
+      return await run.apply(levelObj, true);
+    } catch (error) {
+      return run.fail(error);
+    }
+  };
+
+  return { load, loadData };
 };

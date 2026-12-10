@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FIXED_STEP, MAX_STEPS_PER_FRAME, advanceAccumulator, applyMovers, startGameLoop, type GameLoopOptions, type LoopRenderer } from '../../src/game/loop';
 import { FRAME, createFrameState } from '../../src/game/snapshot';
+import { VIEW_WORLD_WIDTH } from '../../src/lib/authoring';
 import type { ContextStatus } from '../../src/gl/context';
 import type { Scene } from '../../src/gl/scene';
 import type { TextureObject } from '../../src/gl/textures';
@@ -288,6 +289,31 @@ describe('startGameLoop and WebGL context loss', () => {
     show = false;
     frame(1000 / 60);
     expect(seen).toEqual([1, 0]);
+    stop();
+  });
+
+  it('lets decorate replace the scene each frame, and puts the snapshot back the frame after', () => {
+    let decorating = true;
+    const quads = [{ x: 1, y: 2, w: 3, h: 4, color: 0xff0000ff }];
+    const camera = { x: 40, y: 5 };
+    const { renderer, heap, stop } = setup({
+      decorate: (scene) => {
+        if (!decorating) return;
+        scene.camera = camera;
+        scene.viewWidth = 60;
+        scene.quads = quads;
+        scene.partners = [];
+      },
+    });
+    const seen: { camera: { x: number; y: number }; viewWidth: number; quads: number }[] = [];
+    renderer.drawScene = (scene: Scene) => { seen.push({ camera: { ...scene.camera }, viewWidth: scene.viewWidth, quads: scene.quads.length }); };
+    heap[FRAME.CAMERA_X] = 3;
+    frame(0);
+    expect(seen[0]).toEqual({ camera: { x: 40, y: 5 }, viewWidth: 60, quads: 1 });
+    expect(camera).toEqual({ x: 40, y: 5 }); // the decorator's own objects are not written to
+    decorating = false;
+    frame(1000 / 60);
+    expect(seen[1]).toEqual({ camera: { x: 3, y: 0 }, viewWidth: VIEW_WORLD_WIDTH, quads: 0 });
     stop();
   });
 

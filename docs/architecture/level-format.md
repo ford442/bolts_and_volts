@@ -24,6 +24,8 @@ Verified against the loaders as of this writing:
 
 Every shipped level starts with `"$schema": "./level.schema.json"`. Editors that read JSON Schema (VS Code does out of the box) then autocomplete field names and flag typos, wrong types and unknown keys while you type. The file is generated; never edit it by hand. After changing `src/lib/levelSchema.ts`, run `npm run gen:level-schema` (a unit test fails while it is stale). The `$schema` key is ignored by the game.
 
+The game has its own editor too: open `?edit=<level id>` (or **Edit level** in the game) to place, drag and resize everything on the canvas, edit fields in an inspector with the validator's report beside it, playtest the draft in place and save or download the JSON, formatted like the shipped files. A level can also travel as a link, `#level=bvl1.<code>`, which is checked strictly on load (size and count limits, no schema errors, bundled images only). See the [level editor](./level-editor.md).
+
 ## Coordinate system
 
 - World units, not pixels. The viewport is 10 world units wide (height follows aspect ratio).
@@ -448,5 +450,5 @@ Rules of thumb:
 1. Put shared art in `public/` (`./file.png`) and level-specific art in `public/levels/<level-id>/` (see [Asset folder convention](#asset-folder-convention)).
 2. Set `bounds` a bit wider than your platforms so the camera clamps sensibly.
 3. For tall levels, enable `camera.followY` and give background layers a small non-zero `scrollFactorY`.
-4. Add the file to `manifest.json`, run `npm run dev`, and pick it from the level dropdown (`R` reloads the level).
+4. Add the file to `manifest.json`, run `npm run dev`, and pick it from the level dropdown (`R` reloads the level). Or build it in the editor (`?edit`), save it to `public/levels/`, then add it to the manifest.
 5. Check the browser console for `[level …]` errors/warnings after each load (field-path messages from the validator, plus `Failed to load decor texture` for images that don't exist).

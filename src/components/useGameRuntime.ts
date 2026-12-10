@@ -3,6 +3,7 @@ import { AudioManager } from '../audio/AudioManager';
 import { createAbilityHudWriter } from '../game/abilityHud';
 import { Actions } from '../game/actions';
 import { loadBindings, saveBindings, type Bindings } from '../game/bindings';
+import { EDITOR_LEVEL_ID, type EditorHost, type EditorListener, type EditorMode } from '../game/editorHost';
 import { GamepadInput } from '../game/gamepad';
 import { Ghost } from '../game/ghost';
 import { createLevelAssetLoader } from '../game/levelAssets';
@@ -36,13 +37,14 @@ import {
 } from '../game/session';
 import type { FrameState } from '../game/snapshot';
 import { Renderer } from '../gl/renderer';
-import { emptyDecorLayers } from '../gl/scene';
+import { emptyDecorLayers, type Scene } from '../gl/scene';
 import { assetUrl } from '../lib/assetUrl';
 import type { AuthoringOverlay } from '../lib/authoring';
 import { observeCanvasSize, type CanvasSize } from '../lib/canvasSize';
 import { formatCullStats } from '../lib/culling';
 import { DEFAULT_PLATFORMS, normalizeLevelData, type CoreLevel, type DialogueLine } from '../lib/levelData';
-import { DEFAULT_LEVELS, normalizeLevelManifest, type LevelManifestEntry } from '../lib/levelManifest';
+import { readShareCode } from '../lib/editMode';
+import { DEFAULT_LEVELS, normalizeLevelManifest, resolveLevelEntry, type LevelManifestEntry } from '../lib/levelManifest';
 import type { LevelIssueSummary } from '../lib/levelValidator';
 import { loadWasmModule, type Game } from '../wasm/loader';
 
@@ -76,7 +78,15 @@ export type GameRuntimeOptions = {
   /** The authoring overlay for this frame (and the place to update the authoring readout). */
   authoringOverlay: (frame: FrameState, canvas: HTMLCanvasElement) => AuthoringOverlay | null;
   cullDebug: () => boolean;
+  /** `?edit`: start in the level editor's edit mode (read once, at mount). */
+  editMode?: boolean;
 };
+
+/** A level that is not a manifest file: the editor's draft, or one opened from a link. Never saved as progress. */
+type CustomLevel = { id: string; name: string; level: unknown };
+
+/** Shared levels play under this id. */
+const SHARED_LEVEL_ID = 'shared-level';
 
 /** The finished run's replay: its code to copy, whether it counts for the ghost, and how it compares. */
 export type CompletedReplay = {
@@ -112,6 +122,14 @@ export type GameRuntimeState = {
   /** Best and imported replays and which one the ghost shows. */
   replays: ReplayStore;
   settingsOpen: boolean;
+  /** The level being played is not a manifest file (a shared link; the editor's draft): no progress is kept for it. */
+  customLevel: { id: string; name: string } | null;
+  /** Something to tell the player that is not a level issue (a shared link that could not be opened). */
+  notice: string | null;
+  /** Set once the game is up at `?edit`: what the level editor drives. */
+  editorHost: EditorHost | null;
+  /** The editor's mode, or null outside the editor. */
+  editorMode: EditorMode | null;
 };
 
 /** Stable for the component's lifetime; each call acts on whatever runtime is live (nothing before boot). */
@@ -139,6 +157,7 @@ export type GameRuntimeControls = {
   setGhostMode(mode: GhostMode): void;
   /** Check a pasted replay code by playing it, and keep it as the level's imported ghost when it finishes the level. */
   importReplay(text: string): Promise<ImportOutcome>;
+  dismissNotice(): void;
 };
 
 /**
@@ -171,6 +190,10 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
   const [bindings, setBindingsState] = useState<Bindings>(() => loadBindings(browserStorage()));
   const [replays, setReplays] = useState<ReplayStore>(() => loadReplayStore(browserStorage()));
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [customLevel, setCustomLevel] = useState<{ id: string; name: string } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [editorHost, setEditorHost] = useState<EditorHost | null>(null);
+  const [editorMode, setEditorMode] = useState<EditorMode | null>(options.editMode ? 'edit' : null);
 
   // One input layer for the page's life: the devices press its actions, the loop polls it.
   const actionsRef = useRef<Actions | null>(null);
@@ -206,6 +229,17 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
     // The settings screen paused a game that was playing, so closing it resumes.
     settingsPaused: false,
     importReplay: null as ((text: string) => Promise<ImportOutcome>) | null,
+    // Loads a level object instead of a manifest file (set at boot, with `load`).
+    loadData: null as ((level: unknown, entry: LevelManifestEntry) => Promise<boolean>) | null,
+    // The non-manifest level the simulation holds or is loading, if any.
+    custom: null as CustomLevel | null,
+    // `play` outside the editor; in it, `edit` (the simulation stands still) or `playtest`.
+    mode: (options.editMode ? 'edit' : 'play') as 'play' | EditorMode,
+    // The playtest reached a goal: the simulation waits for the editor.
+    playtestDone: false,
+    editorListener: null as EditorListener | null,
+    loadCustom: null as ((custom: CustomLevel) => Promise<boolean>) | null,
+    decorate: null as ((scene: Scene, frame: FrameState) => void) | null,
   });
 
   const controlsRef = useRef<GameRuntimeControls | null>(null);
@@ -215,13 +249,32 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
       const load = l.load;
       // Not under the settings screen: the load would resume the game behind it.
       if (!load || l.settingsOpen) return;
+      setCustom(null);
       // A load that a newer one replaced leaves the pause alone: the newer one resumes when it lands.
       load(levelId, loadOptions).then((latest) => { if (latest) setPhase(l.pause.resume()); }, (error) => console.warn('Failed to reload level:', error));
     };
+    const setCustom = (custom: CustomLevel | null) => {
+      l.custom = custom;
+      setCustomLevel(custom ? { id: custom.id, name: custom.name } : null);
+    };
+    // A level object, from its start (a custom level has no saved checkpoint): a shared link, the editor's draft.
+    const loadCustom = (custom: CustomLevel): Promise<boolean> => {
+      const loadData = l.loadData;
+      if (!loadData) return Promise.resolve(false);
+      setCustom(custom);
+      return loadData(custom.level, { id: custom.id, file: custom.name, name: custom.name }).then((latest) => {
+        if (latest) setPhase(l.pause.resume());
+        return latest;
+      });
+    };
+    l.loadCustom = loadCustom;
     const storage = browserStorage();
     controlsRef.current = {
       loadLevel,
-      restart: () => loadLevel(l.currentLevelId, { cacheBust: true, restart: true }),
+      restart: () => {
+        if (l.custom) void loadCustom(l.custom);
+        else loadLevel(l.currentLevelId, { cacheBust: true, restart: true });
+      },
       selectLevel: (index) => {
         if (index >= 0 && index < l.levels.length) loadLevel(l.levels[index].id);
       },
@@ -258,7 +311,10 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
         if (l.settingsPaused && l.pause.phase() === 'paused') setPhase(l.pause.resume());
         l.settingsPaused = false;
       },
-      pauseIfPlaying: () => setPhase(l.pause.pause()),
+      pauseIfPlaying: () => {
+        // The editor's edit mode has nothing running to pause.
+        if (l.mode !== 'edit') setPhase(l.pause.pause());
+      },
       setBindings: (next) => {
         l.bindings = next;
         saveBindings(storage, next);
@@ -280,6 +336,7 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
         }
         return outcome;
       },
+      dismissNotice: () => setNotice(null),
     };
   }
 
@@ -305,6 +362,11 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
     const stopShellActions = actions.onShellAction((action) => {
       const c = controlsRef.current;
       if (!c) return;
+      // In the editor, Esc and R are the editor's (back to editing, play again).
+      if (l.mode !== 'play') {
+        l.editorListener?.onShellAction(action);
+        return;
+      }
       if (l.settingsOpen) {
         if (action === 'pause') c.closeSettings();
         return;
@@ -318,6 +380,16 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
       gamepad.reset();
     };
     document.addEventListener('visibilitychange', onVisibility);
+
+    // A share link pasted over the open game only changes the fragment, which reloads nothing: start over, as a fresh
+    // visit to the link would (an editor draft is autosaved).
+    let shareCodeShown = readShareCode(window.location.hash);
+    const onHashChange = () => {
+      const code = readShareCode(window.location.hash);
+      if (code && code !== shareCodeShown) window.location.reload();
+      shareCodeShown = code;
+    };
+    window.addEventListener('hashchange', onHashChange);
 
     // The observer only records the latest size; the game loop applies it right before drawing. Resizing a
     // canvas clears it, so doing that from the observer callback (after rAF) would present a blank frame.
@@ -348,6 +420,20 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
       liveGame.setLevelCompleteCallback((results) => {
         const levelId = l.simLevelId;
         const run: MissionResult = { ...results };
+        if (l.mode === 'playtest') {
+          // The editor shows the result; the simulation waits where it finished.
+          l.playtestDone = true;
+          l.editorListener?.onPlaytestComplete(run);
+          return;
+        }
+        if (l.custom) {
+          // Not a manifest level: the results are shown, nothing is kept.
+          l.recorder.clear();
+          setCompletedRun({ run, best: run, previous: null, replay: null });
+          setDialogue(null);
+          setPhase(l.pause.complete());
+          return;
+        }
         const previous = l.progress.bests[levelId] ?? null;
         remember(withCompleted(l.progress, levelId, run));
         // The run's keys, up to and including this tick: kept as the level's best when it started at the spawn and is
@@ -374,7 +460,9 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
         }
         setPhase(l.pause.complete());
       });
-      liveGame.setCheckpointCallback((index) => remember(withCheckpoint(l.progress, l.simLevelId, index)));
+      liveGame.setCheckpointCallback((index) => {
+        if (!l.custom) remember(withCheckpoint(l.progress, l.simLevelId, index));
+      });
       // Fires once per box per load (the sim's rule); only this, never a frame, touches React state.
       liveGame.setDialogueCallback((index) => {
         const line = l.dialogueLines[index];
@@ -409,7 +497,7 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
         launchers: [],
       };
       const { loadBackgroundLayers, loadDecorLayers } = createLevelAssetLoader(liveRenderer, () => `[level ${l.currentLevelId}]`);
-      const { load } = createLevelLoader({
+      const { load, loadData } = createLevelLoader({
         fetch: (url) => fetch(url),
         game: liveGame,
         levels: () => l.levels,
@@ -431,6 +519,14 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
         onSimLoaded: ({ levelId, level, checkpoint }) => {
           // A press made before the load is not played into the new level (a key held through it stays held).
           actions.discard();
+          l.playtestDone = false;
+          if (l.custom?.id === levelId) {
+            // Custom levels are neither recorded nor raced.
+            l.recorder.clear();
+            ghost.stop();
+            l.ghostTicks = null;
+            return;
+          }
           const hash = isReplayable(level) ? levelHash(level) : null;
           if (hash) l.recorder.begin({ levelId, levelHash: hash, checkpoint }); else l.recorder.clear();
           // Race the stored replay the player chose, when it is of this very level and this version, and the run
@@ -455,8 +551,31 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
       l.levels = manifest;
       setLevels(manifest);
       setFinishedCount(completedCount(l.levels, l.progress));
+      l.loadData = loadData;
+      // A shared level link (`#level=...`) plays that level; the editor (`?edit`) opens it itself.
+      const shareCode = optionsRef.current.editMode ? null : readShareCode(window.location.hash);
+      let sharedLoaded = false;
+      if (shareCode) {
+        const { decodeLevelShare } = await import('../lib/levelShare');
+        const shared = await decodeLevelShare(shareCode);
+        if (disposed) return;
+        if (shared.ok) {
+          const name = shared.level.name?.trim() || 'Shared level';
+          const custom: CustomLevel = { id: SHARED_LEVEL_ID, name, level: shared.level };
+          l.custom = custom;
+          setCustomLevel({ id: custom.id, name });
+          sharedLoaded = await loadData(shared.level, { id: custom.id, file: 'shared link', name });
+          if (shared.warnings.length > 0) setNotice(shared.warnings.join(' '));
+        } else {
+          setNotice(`Could not open the shared level: ${shared.error}`);
+        }
+      }
       // Boot where the player left off: the first level not yet finished (the first entry when all are).
-      await load(startingLevel(l.levels, l.progress)?.id);
+      if (!sharedLoaded) {
+        l.custom = null;
+        setCustomLevel(null);
+        await load(startingLevel(l.levels, l.progress)?.id);
+      }
       if (disposed) return;
       // Import a pasted replay code: played in a scratch game, kept only if it finishes the level.
       const loadCoreLevel = async (entry: LevelManifestEntry): Promise<CoreLevel | null> => {
@@ -485,13 +604,14 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
         renderer: liveRenderer,
         input: actions,
         assets,
-        paused: () => l.pause.isPaused(),
+        paused: () => l.pause.isPaused() || l.mode === 'edit' || l.playtestDone,
         beforeFrame: applyPendingSize,
         pollInputs: () => gamepad.poll(),
         beforeTick: (bits) => l.recorder.push(bits),
         ghost,
         overlay: (frame) => optionsRef.current.authoringOverlay(frame, canvas),
         cullDebug: () => optionsRef.current.cullDebug(),
+        decorate: (scene, frame) => l.decorate?.(scene, frame),
         afterDraw: (frame) => {
           writeAbilityHud?.(frame);
           const cullReadout = optionsRef.current.cullReadoutRef.current;
@@ -501,6 +621,38 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
           }
         },
       });
+      if (optionsRef.current.editMode) {
+        setEditorHost({
+          module: wasmModule,
+          canvas,
+          levels: () => l.levels,
+          fetchLevel: async (levelId) => {
+            const entry = resolveLevelEntry(l.levels, levelId);
+            if (entry.id !== levelId) throw new Error(`No level "${levelId}" in the manifest.`);
+            const response = await fetch(`${assetUrl(`levels/${entry.file}`)}?ts=${Date.now()}`);
+            if (!response.ok) throw new Error(`Failed to fetch ${entry.file}: HTTP ${response.status}`);
+            return response.json();
+          },
+          loadBackgroundLayers,
+          loadDecorLayers,
+          setDecorator: (decorate) => { l.decorate = decorate; },
+          setListener: (listener) => { l.editorListener = listener; },
+          setMode: (mode) => {
+            l.mode = mode;
+            l.playtestDone = false;
+            setEditorMode(mode);
+            if (mode === 'edit') {
+              setDialogue(null);
+              setPhase(l.pause.resume());
+            }
+          },
+          playtest: (level, name) => {
+            l.mode = 'playtest';
+            setEditorMode('playtest');
+            return l.loadCustom?.({ id: EDITOR_LEVEL_ID, name, level }) ?? Promise.resolve(false);
+          },
+        });
+      }
       setBoot({ phase: 'ready' });
     };
 
@@ -516,21 +668,28 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
       renderer?.dispose();
       stopShellActions();
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('hashchange', onHashChange);
       keyboard.dispose();
       gamepad.reset();
       ghostRef?.dispose();
       audio.dispose();
       if (l.audio === audio) l.audio = null;
       l.load = null;
+      l.loadData = null;
       l.game = null;
       l.importReplay = null;
+      l.decorate = null;
+      l.editorListener = null;
       game?.delete();
     };
     // `actions` is created once for the component's life (a ref), so the effect still runs once per mount.
   }, [actions]);
 
   return {
-    state: { boot, audioStatus, phase, levels, currentLevelId, metadata, issues, finishedCount, volume, completedRun, dialogue, bindings, replays, settingsOpen },
+    state: {
+      boot, audioStatus, phase, levels, currentLevelId, metadata, issues, finishedCount, volume, completedRun, dialogue, bindings, replays, settingsOpen,
+      customLevel, notice, editorHost, editorMode,
+    },
     controls: controlsRef.current,
     actions,
   };

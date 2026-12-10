@@ -1,8 +1,8 @@
 import type { Renderer } from '../gl/renderer';
-import { emptyScene, type BackgroundLayer, type DecorLayers, type Scene, type ScenePartner } from '../gl/scene';
+import { emptyScene, type BackgroundLayer, type DecorLayers, type OverlayQuad, type Scene, type SceneEntities, type ScenePartner } from '../gl/scene';
 import { NO_TINT } from '../gl/sprites';
 import type { TextureObject } from '../gl/textures';
-import type { AuthoringOverlay } from '../lib/authoring';
+import { VIEW_WORLD_WIDTH, type AuthoringOverlay } from '../lib/authoring';
 import type { Game, GameModule, Platform } from '../wasm/loader';
 import type { CorePlatform } from '../lib/levelData';
 import type { InputSource } from './actions';
@@ -100,9 +100,16 @@ export type GameLoopOptions = {
   /** Authoring overlay for this frame, from the freshly read snapshot. */
   overlay?: (frame: FrameState) => AuthoringOverlay | null;
   cullDebug?: () => boolean;
+  /**
+   * The last word on the scene before it is drawn, every frame (the level editor draws its draft this way): the scene
+   * has just been filled from the snapshot and `assets`, and anything replaced here is put back on the next frame.
+   */
+  decorate?: (scene: Scene, frame: FrameState) => void;
   /** After drawing: HUD text etc. Must not call React `setState` — it runs at display refresh rate. */
   afterDraw?: (frame: FrameState) => void;
 };
+
+const NO_QUADS: readonly OverlayQuad[] = [];
 
 /**
  * Owns `requestAnimationFrame`: fixed-step simulation, one snapshot read, one `drawScene` per frame (also while
@@ -117,8 +124,7 @@ export const startGameLoop = (options: GameLoopOptions): (() => void) => {
   // One scene for every frame: the snapshot's arrays and objects are refilled in place by readFrame, so pointing at
   // them once is enough; the rest is refreshed per frame from `assets` (a level load replaces its arrays).
   const scene: Scene = emptyScene();
-  scene.camera = frame.camera;
-  scene.entities = {
+  const entities: SceneEntities = {
     hazards: frame.hazards,
     payloads: frame.payloads,
     terminals: frame.terminals,
@@ -128,16 +134,9 @@ export const startGameLoop = (options: GameLoopOptions): (() => void) => {
     collectibles: frame.collectibles,
     cats: frame.cats,
   };
-  scene.brokenPlatforms = frame.broken;
   const partners: ScenePartner[] = [];
-  scene.partners = partners;
   const ghosts: ScenePartner[] = [];
-  scene.ghosts = ghosts;
   const heldKeys = bitsToInput(0);
-  scene.particles = frame.particles;
-  scene.player.position = frame.player.position;
-  scene.player.size = frame.player.size;
-  scene.player.animation = frame.anim;
   let accumulator = 0;
   let lastTime: number | null = null;
   let rafId = 0;
@@ -181,6 +180,19 @@ export const startGameLoop = (options: GameLoopOptions): (() => void) => {
     readFrame(viewFrame(module.HEAPF32, game.framePtr(), length), frame);
     applyMovers(frame.movers, assets.platforms);
 
+    // Linked to the snapshot's objects (refilled in place by readFrame) every frame, so whatever `decorate` replaced
+    // last frame is back.
+    scene.camera = frame.camera;
+    scene.viewWidth = VIEW_WORLD_WIDTH;
+    scene.entities = entities;
+    scene.brokenPlatforms = frame.broken;
+    scene.partners = partners;
+    scene.ghosts = ghosts;
+    scene.particles = frame.particles;
+    scene.player.position = frame.player.position;
+    scene.player.size = frame.player.size;
+    scene.player.animation = frame.anim;
+    scene.quads = NO_QUADS;
     scene.backgroundLayers = assets.backgroundLayers;
     scene.decorLayers = assets.decorLayers;
     scene.platforms = assets.platforms;
@@ -222,6 +234,7 @@ export const startGameLoop = (options: GameLoopOptions): (() => void) => {
     }
     scene.authoring = options.overlay?.(frame) ?? null;
     scene.cullDebug = options.cullDebug?.() ?? false;
+    options.decorate?.(scene, frame);
     renderer.drawScene(scene);
     options.afterDraw?.(frame);
     schedule();
