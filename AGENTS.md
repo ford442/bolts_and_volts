@@ -38,6 +38,9 @@ npm run preview
 On a clean checkout, run `npm run build:wasm` before `test:e2e` or `test:all`:
 Vite must resolve the generated `src/wasm/main.js` even though Playwright
 stubs the WASM module in the browser. Generating it requires Emscripten.
+`tests/unit/levelSolutions.test.ts` replays scripted solutions of the courier
+levels against the real module in Node and skips when it is not built, so run
+`npm run build:wasm` first when a level or the sim changes.
 
 CI runs native tests, the release WASM build, lint, TypeScript checks, unit
 tests and Playwright. Run the tests relevant to a change; test movement,
@@ -50,8 +53,12 @@ native tests, since the e2e suite stubs WASM.
 - `cpp/src/sim/Simulation.hpp` owns deterministic gameplay, including physics,
   collision, abilities, camera and level state; it has no Emscripten dependency.
   It is implemented by concern in `Simulation.cpp`, `Collision.cpp`,
-  `Movers.cpp`, `Triggers.cpp` and `Courier.cpp`; once-per-entry triggers share
-  `TriggerContacts.hpp`. `Game.*` adapts already-normalized level data and sim
+  `Movers.cpp`, `Triggers.cpp`, `Courier.cpp` and `Cats.cpp`; once-per-entry
+  triggers share `TriggerContacts.hpp`. Each body is a `Dog` (one, or two on a
+  level with `partner`; `C` then swaps which one is driven). World verbs
+  (breakables, crates, plates and doors addressed by string id, space cats,
+  collectibles, dialogue boxes, mission counters) live in the sim with native
+  tests in `tests/native/verbs_tests.cpp`. `Game.*` adapts already-normalized level data and sim
   events to WASM, callbacks and cosmetic particles, and `loadLevel` clears the
   previous level's events, particles and input edges. `main.cpp` contains the
   embind exports, only those the app calls.
