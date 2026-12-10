@@ -16,6 +16,8 @@
     "test:sim": "sh ./scripts/test-sim.sh",
     "check:assets": "node scripts/check-asset-budget.mjs",
     "gen:level-schema": "vite-node scripts/gen-level-schema.ts",
+    "gen:replay-levels": "vite-node scripts/gen-replay-levels.ts",
+    "record:replays": "sh ./scripts/record-replays.sh",
     "test:all": "npm run check:assets && npm run test:sim && npm run test && npm run test:e2e",
     "preview": "vite preview"
   },
@@ -39,6 +41,7 @@
     "typescript": "~5.8.3",
     "typescript-eslint": "^8.35.1",
     "vite": "^7.0.4",
+    "vite-plugin-pwa": "^2.0.0",
     "vitest": "^3.2.4"
   }
 }

@@ -20,7 +20,6 @@ export interface Game extends ClassHandle {
   setLevelCompleteCallback(_0: (results: MissionResults) => void): void;
   setCheckpointCallback(_0: (index: number) => void): void;
   setDialogueCallback(_0: (index: number) => void): void;
-  switchCharacter(): void;
   handleInput(_0: InputState): void;
   getResults(): MissionResults;
   captureFrame(): number;
@@ -35,7 +34,8 @@ export type InputState = {
   left: boolean,
   right: boolean,
   jump: boolean,
-  abilityKey: boolean
+  abilityKey: boolean,
+  swap: boolean
 };
 
 export type MissionResults = {

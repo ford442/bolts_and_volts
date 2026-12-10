@@ -136,9 +136,11 @@ public:
 
     void loadLevel(const LevelSpec& level);
 
-    // Latch the held keys for the next update(): horizontal target and facing, jump press (buffered) and release
-    // (jump cut), ability press (immediately: uses a terminal if Volts overlaps an unused one, else useAbility). They
-    // drive the active dog only.
+    // Latch the held keys for the next update(): character swap (on its press edge, first, so the rest of this input
+    // drives the dog the keys now belong to), horizontal target and facing, jump press (buffered) and release (jump
+    // cut), ability press (immediately: uses a terminal if Volts overlaps an unused one, else useAbility). They drive
+    // the active dog only. This is the only way the keys reach the simulation, so a run is exactly its sequence of
+    // (handleInput, update) pairs after loadLevel: that is what a replay records.
     void handleInput(const InputState& input);
 
     // One fixed tick. Order:
@@ -159,7 +161,8 @@ public:
     void update(float deltaTime);
 
     void useAbility();
-    // One dog: Bolts <-> Volts. Two dogs: the keys move to the other dog (the one left behind keeps its place).
+    // One dog: Bolts <-> Volts. Two dogs: the keys move to the other dog (the one left behind keeps its place). The
+    // game reaches it through InputState::swap; it stays public for tests that set a scene up.
     void switchCharacter();
 
     // Make checkpoint `index` the respawn point and put the player on it, at rest, with the camera snapped there. For
@@ -325,6 +328,7 @@ private:
     // Keyboard latches: they belong to the keys, not to a dog.
     bool jumpHeld_ = false;
     bool abilityKeyHeld_ = false;
+    bool swapKeyHeld_ = false;
     bool inputResync_ = false;  // set by resyncInput(): the next handleInput() only records the held keys
 
     std::vector<SimEvent> events_;

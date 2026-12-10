@@ -17,11 +17,11 @@ namespace {
 
 constexpr float DT = 1.0f / 60.0f;
 
-constexpr InputState IDLE{false, false, false, false};
-constexpr InputState LEFT{true, false, false, false};
-constexpr InputState RIGHT{false, true, false, false};
-constexpr InputState JUMP{false, false, true, false};
-constexpr InputState ABILITY{false, false, false, true};
+constexpr InputState IDLE{false, false, false, false, false};
+constexpr InputState LEFT{true, false, false, false, false};
+constexpr InputState RIGHT{false, true, false, false, false};
+constexpr InputState JUMP{false, false, true, false, false};
+constexpr InputState ABILITY{false, false, false, true, false};
 
 using Events = std::vector<SimEvent>;
 
@@ -208,10 +208,10 @@ TEST_CASE("after resyncInput a key that is still held is not a press, and its re
         tick(sim, JUMP);
         REQUIRE_FALSE(sim.player().grounded);
         sim.resyncInput();
-        CHECK_FALSE(has(tick(sim, InputState{false, false, true, true}), SimEventType::HoverStarted));
+        CHECK_FALSE(has(tick(sim, InputState{false, false, true, true, false}), SimEventType::HoverStarted));
         CHECK(sim.abilityState() == AbilityState::Ready);
         tick(sim, JUMP);
-        CHECK(has(tick(sim, InputState{false, false, true, true}), SimEventType::HoverStarted));
+        CHECK(has(tick(sim, InputState{false, false, true, true, false}), SimEventType::HoverStarted));
     }
     SUBCASE("letting go of a jump right after it does not cut the rise") {
         tick(sim, JUMP);
@@ -321,7 +321,7 @@ TEST_CASE("Bolts ground pound") {
     SUBCASE("jump and ability on the same grounded tick only jumps") {
         Simulation sim = load(floorLevel());
         settle(sim);
-        const Events events = tick(sim, InputState{false, false, true, true});
+        const Events events = tick(sim, InputState{false, false, true, true, false});
         CHECK(count(events, SimEventType::Jumped) == 1);
         CHECK_FALSE(has(events, SimEventType::PoundStarted));
         CHECK(sim.abilityState() == AbilityState::Ready);
@@ -732,7 +732,7 @@ TEST_CASE("the payload is picked up on overlap and rides on top of the player, t
     int ticks = 0;
     while (!sim.player().grounded) {
         REQUIRE(++ticks < 120);
-        const Events events = tick(sim, InputState{false, true, true, false});
+        const Events events = tick(sim, InputState{false, true, true, false, false});
         CHECK_FALSE(has(events, SimEventType::PayloadPickedUp));  // never dropped and picked up again
         requireCarriedOnTop(sim);
         highest = std::max(highest, sim.player().position.y);

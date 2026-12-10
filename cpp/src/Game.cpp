@@ -253,11 +253,6 @@ void Game::update(float deltaTime) {
     dispatchEvents();
 }
 
-void Game::switchCharacter() {
-    sim.switchCharacter();
-    dispatchEvents();
-}
-
 void Game::dispatchEvents() {
     sim.drainEvents(pendingEvents);
     const Vec2 playerSize = sim.player().size;

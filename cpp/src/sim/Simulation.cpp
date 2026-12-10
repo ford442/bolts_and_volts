@@ -98,16 +98,17 @@ void Simulation::loadLevel(const LevelSpec& level) {
     completed_ = false;
     payloadCarrier_ = 0;
 
-    // One dog: the dog the keys drove keeps its body (a spawn-less level leaves it where it is) and its character.
-    // Two: Bolts at the spawn, Volts at the partner spawn, keys on Bolts.
+    // One dog: the dog the keys drove keeps its body (a spawn-less level leaves it where it is). Every level starts as
+    // Bolts, whoever was driven before: a run (and so a replay, tests/native/replay_tests.cpp) must not depend on what
+    // was played earlier. Two: Bolts at the spawn, Volts at the partner spawn, keys on Bolts.
     Dog dog = std::move(dogs_[active_]);
     dogs_.assign(1, std::move(dog));
     active_ = 0;
+    dogs_[0].character = CharacterType::Bolts;
     if (level.partner) {
         Dog volts;
         volts.character = CharacterType::Volts;
         volts.body.position = *level.partner;
-        dogs_[0].character = CharacterType::Bolts;
         dogs_[0].body.velocity = {0.0f, 0.0f};
         dogs_[0].targetVelocityX = 0.0f;
         dogs_.push_back(std::move(volts));
@@ -145,6 +146,15 @@ void Simulation::snapCamera() {
 }
 
 void Simulation::handleInput(const InputState& input) {
+    // Right after resyncInput() a held key only sets its latch: no press, no release.
+    const bool edges = !inputResync_;
+    inputResync_ = false;
+
+    // The character key goes first: with the keys still held, the dog that is driven from now on takes the rest of
+    // this input (the same order as pressing C and then moving on the next tick).
+    if (edges && input.swap && !swapKeyHeld_) switchCharacter();
+    swapKeyHeld_ = input.swap;
+
     Dog& dog = driven();
     const float speed = moveSpeed(dog);
     dog.targetVelocityX = 0.0f;
@@ -157,9 +167,6 @@ void Simulation::handleInput(const InputState& input) {
     }
 
     // Press: buffer it; update() fires it while grounded or inside the coyote window.
-    // Right after resyncInput() a held key only sets its latch: no press, no release.
-    const bool edges = !inputResync_;
-    inputResync_ = false;
 
     if (edges && input.jump && !jumpHeld_) {
         dog.jumpBuffered = true;
