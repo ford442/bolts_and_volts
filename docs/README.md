@@ -14,5 +14,6 @@ This project keeps contributor and AI guidance in `docs/` for fast discovery.
 - [Roadmap Plan](./plans/PLAN.md)
 - [Architecture Notes](./architecture/README.md)
 - [Level Format Reference](./architecture/level-format.md)
+- [Replays, ghosts and golden replays](./architecture/replays.md)
 - [CHANGELOG](../CHANGELOG.md)
 - [PR description template](../pr_description.md)

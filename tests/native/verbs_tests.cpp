@@ -15,11 +15,11 @@ namespace {
 
 constexpr float DT = 1.0f / 60.0f;
 
-constexpr InputState IDLE{false, false, false, false};
-constexpr InputState LEFT{true, false, false, false};
-constexpr InputState RIGHT{false, true, false, false};
-constexpr InputState JUMP{false, false, true, false};
-constexpr InputState ABILITY{false, false, false, true};
+constexpr InputState IDLE{false, false, false, false, false};
+constexpr InputState LEFT{true, false, false, false, false};
+constexpr InputState RIGHT{false, true, false, false, false};
+constexpr InputState JUMP{false, false, true, false, false};
+constexpr InputState ABILITY{false, false, false, true, false};
 
 using Events = std::vector<SimEvent>;
 
@@ -593,4 +593,76 @@ TEST_CASE("a dialogue box speaks once, and only to the dog being driven") {
     const Events swapped = tick(sim);
     REQUIRE(count(swapped, SimEventType::DialogueTriggered) == 1);
     CHECK(find(swapped, SimEventType::DialogueTriggered)->index == 1);
+}
+
+// --- The character key is part of the tick -----------------------------------------------------------------------
+
+namespace {
+constexpr InputState SWAP{false, false, false, false, true};
+constexpr InputState SWAP_RIGHT{false, true, false, false, true};
+}  // namespace
+
+TEST_CASE("InputState::swap switches character on its press edge only") {
+    Simulation sim = load(floorLevel());
+    settle(sim);
+    REQUIRE(sim.character() == CharacterType::Bolts);
+
+    const Events first = tick(sim, SWAP);
+    CHECK(count(first, SimEventType::CharacterSwitched) == 1);
+    CHECK(sim.character() == CharacterType::Volts);
+
+    // Held: no second switch, however long.
+    CHECK_FALSE(has(run(sim, 30, SWAP), SimEventType::CharacterSwitched));
+    CHECK(sim.character() == CharacterType::Volts);
+
+    // Released and pressed again: back to Bolts.
+    tick(sim, IDLE);
+    CHECK(count(tick(sim, SWAP), SimEventType::CharacterSwitched) == 1);
+    CHECK(sim.character() == CharacterType::Bolts);
+}
+
+TEST_CASE("a swap key held through resyncInput is not a press") {
+    Simulation sim = load(floorLevel());
+    settle(sim);
+    sim.resyncInput();
+    CHECK_FALSE(has(run(sim, 10, SWAP), SimEventType::CharacterSwitched));
+    CHECK(sim.character() == CharacterType::Bolts);
+    tick(sim, IDLE);
+    CHECK(has(tick(sim, SWAP), SimEventType::CharacterSwitched));
+}
+
+TEST_CASE("a swap with a direction held: the rest of that input drives the dog the keys now belong to") {
+    LevelSpec level = floorLevel({0.0f, 0.6f});
+    level.partner = Vec2{-3.0f, 0.6f};
+    Simulation sim = load(level);
+    settle(sim);
+    run(sim, 10);
+    const float bolts = sim.player().position.x;
+
+    const Events swapped = tick(sim, SWAP_RIGHT);
+    CHECK(count(swapped, SimEventType::ControlSwapped) == 1);
+    CHECK(sim.activeIndex() == 1);
+    // Volts took this tick's "right"; Bolts got none.
+    CHECK(sim.dogs()[1].targetVelocityX > 0.0f);
+    CHECK(sim.dogs()[0].targetVelocityX == 0.0f);
+    run(sim, 30, RIGHT);
+    CHECK(sim.dogs()[0].body.position.x == doctest::Approx(bolts).epsilon(0.01));
+    CHECK(sim.player().position.x > -3.0f);
+}
+
+TEST_CASE("swap through handleInput runs the same as the direct call just before the tick") {
+    LevelSpec level = floorLevel({0.0f, 0.6f});
+    Simulation direct = load(level);
+    Simulation keyed = load(level);
+    settle(direct);
+    settle(keyed);
+    for (int t = 0; t < 120; ++t) {
+        const bool swapNow = t == 20 || t == 70;
+        if (swapNow) direct.switchCharacter();
+        tick(direct, RIGHT);
+        tick(keyed, swapNow ? SWAP_RIGHT : RIGHT);
+        CHECK(direct.player().position.x == keyed.player().position.x);
+        CHECK(direct.player().velocity.x == keyed.player().velocity.x);
+    }
+    CHECK(direct.character() == keyed.character());
 }

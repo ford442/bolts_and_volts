@@ -1,5 +1,5 @@
 import { assetUrl } from '../lib/assetUrl';
-import { DEFAULT_BACKGROUND_LAYER, isRecord, normalizeLevelData, type BackgroundLayerConfig, type DecorConfig, type DialogueLine } from '../lib/levelData';
+import { DEFAULT_BACKGROUND_LAYER, isRecord, normalizeLevelData, type BackgroundLayerConfig, type CoreLevel, type DecorConfig, type DialogueLine } from '../lib/levelData';
 import { resolveLevelEntry, resolveMusicUrl, type LevelManifestEntry } from '../lib/levelManifest';
 import { reportLevelIssues, summarizeLevelIssues, validateLevel, type LevelIssueSummary } from '../lib/levelValidator';
 import type { Game } from '../wasm/loader';
@@ -47,6 +47,11 @@ export type LevelLoaderDeps = {
   onTarget: (levelId: string) => void;
   /** The simulation now holds this level (goals and checkpoints are credited to it). */
   onSimLevel: (levelId: string) => void;
+  /**
+   * The run starts here: the level is loaded, and the saved checkpoint (if any) restored on top of it. `checkpoint` is
+   * the index the run resumes from, or null for the spawn. Where a recording (and a ghost) begins.
+   */
+  onSimLoaded?: (start: { levelId: string; level: CoreLevel; checkpoint: number | null }) => void;
   /** The level's dialogue lines, index-aligned with the boxes the simulation reports (`setDialogueCallback`). */
   onDialogue: (lines: DialogueLine[]) => void;
   onIssues: (issues: LevelIssueSummary | null) => void;
@@ -123,7 +128,12 @@ export const createLevelLoader = (deps: LevelLoaderDeps) => {
       // loadLevel is a pure reset (spawn, nothing reached). Resume a saved checkpoint on top of it, unless this is a
       // restart, or the level no longer has that checkpoint (edited): then forget it.
       const savedCheckpoint = deps.progress().checkpoints[target.id];
-      if (savedCheckpoint !== undefined && (restart || !game.restoreCheckpoint(savedCheckpoint))) forgetCheckpoint(target.id);
+      let resumedFrom: number | null = null;
+      if (savedCheckpoint !== undefined) {
+        if (restart || !game.restoreCheckpoint(savedCheckpoint)) forgetCheckpoint(target.id);
+        else resumedFrom = savedCheckpoint;
+      }
+      deps.onSimLoaded?.({ levelId: target.id, level: coreLevel, checkpoint: resumedFrom });
       // Same tick as loadLevel: the snapshot does not carry geometry, so these are what gets drawn.
       assets.platforms = coreLevel.platforms;
       assets.platformVisualFlags = normalized.platformVisualFlags;

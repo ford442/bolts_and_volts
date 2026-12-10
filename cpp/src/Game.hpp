@@ -45,9 +45,9 @@ public:
     int captureFrame();
     uintptr_t framePtr() const;
 
-    // The C hotkey: Bolts <-> Volts, or on a two-dog level, control to the other dog. The ability itself is the
-    // abilityKey of handleInput; character, ability state and cooldown reach JS in the snapshot.
-    void switchCharacter();
+    // The character key (Bolts <-> Volts, or on a two-dog level control to the other dog) and the ability key are
+    // fields of handleInput's InputState, so they are part of the tick like every other key. Character, ability state
+    // and cooldown reach JS in the snapshot.
 
 private:
     void dispatchEvents();

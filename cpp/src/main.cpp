@@ -15,7 +15,8 @@ EMSCRIPTEN_BINDINGS(WASM_Venture) {
         .field("left", &InputState::left)
         .field("right", &InputState::right)
         .field("jump", &InputState::jump)
-        .field("abilityKey", &InputState::abilityKey);
+        .field("abilityKey", &InputState::abilityKey)
+        .field("swap", &InputState::swap);
 
     emscripten::value_object<MissionResults>("MissionResults")
         .field("ticks", &MissionResults::ticks)
@@ -39,6 +40,5 @@ EMSCRIPTEN_BINDINGS(WASM_Venture) {
         .function("setCheckpointCallback", &Game::setCheckpointCallback)
         .function("restoreCheckpoint", &Game::restoreCheckpoint)
         .function("setDialogueCallback", &Game::setDialogueCallback)
-        .function("getResults", &Game::getResults)
-        .function("switchCharacter", &Game::switchCharacter);
+        .function("getResults", &Game::getResults);
 }

@@ -1,0 +1,155 @@
+/* The settings screen (SettingsOverlay): controls and replays over a paused game. */
+
+/* Two classes: the plain `.game-overlay` rule (z-index 20) is in GameCanvas.css, which can load after this file. */
+.game-overlay.game-overlay--settings {
+  z-index: 35;
+  background-color: rgba(0, 0, 0, 0.8);
+  color: #fff;
+  font-family: monospace;
+  padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  box-sizing: border-box;
+}
+
+.settings-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(760px, 100%);
+  max-height: 100%;
+  background: #04141c;
+  border: 1px solid #0ff;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.settings-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid #044;
+}
+.settings-tabs {
+  display: flex;
+  gap: 6px;
+}
+.settings-tabs button {
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid #0ff;
+  background: transparent;
+  color: #0ff;
+  font-family: monospace;
+  cursor: pointer;
+}
+.settings-tabs button[aria-selected='true'] {
+  background: #044;
+  color: #fff;
+}
+
+.settings-body {
+  overflow-y: auto;
+  padding: 4px 12px 12px;
+  font-size: 13px;
+}
+.settings-section h3 {
+  margin: 14px 0 6px;
+  font-size: 13px;
+  color: #0ff;
+  font-weight: 700;
+}
+
+.settings-table {
+  border-collapse: collapse;
+  width: 100%;
+}
+.settings-table th,
+.settings-table td {
+  text-align: left;
+  padding: 3px 8px 3px 0;
+  font-weight: normal;
+  vertical-align: middle;
+}
+.settings-table th[scope='row'] {
+  opacity: 0.85;
+  white-space: nowrap;
+}
+.settings-table thead th {
+  opacity: 0.6;
+  font-size: 11px;
+}
+
+.settings-chip {
+  display: inline-flex;
+  margin-right: 6px;
+}
+.settings-key {
+  min-width: 44px;
+  min-height: 30px;
+  padding: 3px 10px;
+  border: 1px solid #0ff;
+  border-radius: 5px;
+  background: #022;
+  color: #0ff;
+  font-family: monospace;
+  font-size: 13px;
+  cursor: pointer;
+}
+.settings-chip .settings-key {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.settings-clear {
+  min-height: 30px;
+  padding: 0 7px;
+  border: 1px solid #0ff;
+  border-left: none;
+  border-radius: 0 5px 5px 0;
+  background: #011;
+  color: #f88;
+  font-family: monospace;
+  cursor: pointer;
+}
+.settings-key--add {
+  min-width: 30px;
+  padding: 3px 8px;
+}
+.settings-unbound {
+  opacity: 0.55;
+  margin-right: 6px;
+}
+
+.settings-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0;
+}
+.settings-row .game-overlay-button {
+  font-size: 13px;
+  padding: 5px 10px;
+}
+.settings-note {
+  opacity: 0.65;
+  font-size: 11px;
+}
+.settings-message {
+  min-height: 1.4em;
+  margin-top: 8px;
+  color: #fc6;
+  font-size: 12px;
+}
+.settings-code {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 6px;
+  background: #011;
+  color: #9ff;
+  border: 1px solid #066;
+  border-radius: 4px;
+  font-family: monospace;
+  font-size: 12px;
+  word-break: break-all;
+  resize: vertical;
+}

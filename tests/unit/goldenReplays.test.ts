@@ -1,0 +1,126 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  REPLAY_SIM_VERSION,
+  canonicalLevelJson,
+  decodeReplay,
+  encodeReplay,
+  hashLevelText,
+  isFullRun,
+  levelHash,
+  playReplay,
+  replayTicks,
+  type Replay,
+} from '../../src/game/replay';
+import { normalizeLevelData } from '../../src/lib/levelData';
+import { normalizeLevelManifest } from '../../src/lib/levelManifest';
+import type { GameModule } from '../../src/wasm/loader';
+import { loadNodeWasm, readLevelFile, wasmBuilt } from './wasmHarness';
+
+/**
+ * The golden replays (tests/replays/<id>.replay, recorded by the native bot: `npm run record:replays`): one per shipped
+ * level, each a complete run. The native test (tests/native/replay_tests.cpp, `npm run test:sim`) plays them against
+ * the C++ simulation with its own level reader; here the files are checked against the TypeScript side (the level
+ * text, the codec, the hash) and, when the WASM module is built, played through the real `Game` the browser uses, which
+ * also proves the two level readers agree. CI builds the module before the unit tests.
+ */
+
+const root = (path: string): string => fileURLToPath(new URL(`../../${path}`, import.meta.url));
+const read = (path: string): string => readFileSync(root(path), 'utf8');
+
+type Golden = {
+  id: string;
+  code: string;
+  replay: Replay;
+  counts: { ticks: number; respawns: number; collected: number; collectibles: number };
+};
+
+const manifest = normalizeLevelManifest(JSON.parse(read('public/levels/manifest.json')));
+const coreLevel = (file: string) => normalizeLevelData(readLevelFile(file)).coreLevel;
+
+const loadGolden = (id: string): Golden => {
+  const lines = read(`tests/replays/${id}.replay`).split('\n');
+  const comments = lines.filter((line) => line.startsWith('#'));
+  const code = lines.filter((line) => !line.startsWith('#')).join('').trim();
+  const match = /ticks=(\d+) respawns=(\d+) collected=(\d+)\/(\d+)/.exec(comments.join('\n'));
+  if (!match) throw new Error(`${id}.replay has no "# ticks=N respawns=N collected=a/b" comment`);
+  const decoded = decodeReplay(code);
+  if (!decoded.ok) throw new Error(`${id}.replay does not decode: ${decoded.error}`);
+  return {
+    id,
+    code,
+    replay: decoded.replay,
+    counts: { ticks: Number(match[1]), respawns: Number(match[2]), collected: Number(match[3]), collectibles: Number(match[4]) },
+  };
+};
+
+describe('golden replays (files)', () => {
+  it('REPLAY_SIM_VERSION is SIM_VERSION in cpp/src/sim/SimVersion.hpp', () => {
+    const match = /constexpr\s+int\s+SIM_VERSION\s*=\s*(\d+)\s*;/.exec(read('cpp/src/sim/SimVersion.hpp'));
+    expect(match, 'SIM_VERSION not found in cpp/src/sim/SimVersion.hpp').not.toBeNull();
+    expect(REPLAY_SIM_VERSION).toBe(Number(match![1]));
+  });
+
+  it('has a level file and a replay for every shipped level, and nothing else', () => {
+    const ids = manifest.map((entry) => entry.id).sort();
+    const stems = (dir: string, extension: string) => readdirSync(root(dir)).filter((name) => name.endsWith(extension)).map((name) => name.slice(0, -extension.length)).sort();
+    expect(stems('tests/replays', '.replay')).toEqual(ids);
+    expect(stems('tests/replays/levels', '.json')).toEqual(ids);
+  });
+
+  describe.each(manifest.map((entry) => [entry.id, entry.file] as const))('%s', (id, file) => {
+    it('has a level file that is the canonical text of the level as normalized now', () => {
+      const text = read(`tests/replays/levels/${id}.json`);
+      expect(text, `tests/replays/levels/${id}.json is stale: run npm run gen:replay-levels, then npm run record:replays`).toBe(canonicalLevelJson(coreLevel(file)));
+      expect(text.endsWith('\n')).toBe(false);
+    });
+
+    it('has a replay that decodes, re-encodes to the same text and belongs to this level and this build', () => {
+      const golden = loadGolden(id);
+      expect(encodeReplay(golden.replay)).toBe(golden.code);
+      expect(golden.replay.levelId).toBe(id);
+      expect(golden.replay.simVersion).toBe(REPLAY_SIM_VERSION);
+      expect(isFullRun(golden.replay)).toBe(true);
+      expect(golden.replay.levelHash, `${id} changed since its replay was recorded: npm run gen:replay-levels, then npm run record:replays`).toBe(levelHash(coreLevel(file)));
+      expect(golden.replay.levelHash).toBe(hashLevelText(read(`tests/replays/levels/${id}.json`)));
+      // Recorded tight: the last tick is the one that finishes the level, which the simulation counts as the tick before.
+      expect(replayTicks(golden.replay)).toBe(golden.counts.ticks + 1);
+    });
+  });
+});
+
+describe.skipIf(!wasmBuilt)('golden replays (real WASM)', () => {
+  let module: GameModule;
+  beforeAll(async () => {
+    module = await loadNodeWasm();
+  });
+  const games: { delete(): void }[] = [];
+  afterAll(() => {
+    while (games.length) games.pop()?.delete();
+  });
+
+  it.each(manifest.map((entry) => [entry.id, entry.file] as const))('%s completes with the recorded counts', (id, file) => {
+    const golden = loadGolden(id);
+    const game = new module.Game();
+    games.push(game);
+    const result = playReplay(game, coreLevel(file), golden.replay);
+    expect(result.completed, result.completed ? '' : result.reason).toBe(true);
+    if (!result.completed) return;
+    expect(result.results).toEqual(golden.counts);
+    expect(result.ticks).toBe(replayTicks(golden.replay));
+  });
+
+  it('plays the same on a Game that has played another level first', () => {
+    const [first, second] = [manifest[0], manifest[manifest.length - 1]];
+    const worn = new module.Game();
+    games.push(worn);
+    const goldenFirst = loadGolden(first.id);
+    const goldenSecond = loadGolden(second.id);
+    // The first level's replay, then the last level's on the same Game: nothing may carry over a load.
+    expect(playReplay(worn, coreLevel(first.file), goldenFirst.replay).completed).toBe(true);
+    const result = playReplay(worn, coreLevel(second.file), goldenSecond.replay);
+    expect(result.completed).toBe(true);
+    if (result.completed) expect(result.results).toEqual(goldenSecond.counts);
+  });
+});

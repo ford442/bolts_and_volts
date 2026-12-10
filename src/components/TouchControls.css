@@ -1,0 +1,68 @@
+/* On-screen touch buttons (TouchControls). The layer lets pointer events through except on its clusters, so the
+   canvas keeps its mouse handling. Insets keep the buttons clear of notches, rounded corners and home indicators. */
+
+.touch-controls {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  pointer-events: none;
+  --touch-size: clamp(54px, 15vmin, 88px);
+  --touch-gap: clamp(8px, 2vmin, 16px);
+  --touch-edge: max(12px, 2vmin);
+}
+
+.touch-cluster {
+  position: absolute;
+  display: flex;
+  gap: var(--touch-gap);
+  pointer-events: auto;
+  /* The browser must not scroll, zoom or select while a thumb is on a button. */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.touch-cluster--move {
+  left: max(var(--touch-edge), env(safe-area-inset-left));
+  bottom: max(var(--touch-edge), env(safe-area-inset-bottom));
+}
+.touch-cluster--act {
+  right: max(var(--touch-edge), env(safe-area-inset-right));
+  bottom: max(var(--touch-edge), env(safe-area-inset-bottom));
+  align-items: flex-end;
+}
+.touch-cluster--menu {
+  left: 50%;
+  top: max(8px, env(safe-area-inset-top));
+  transform: translateX(-50%);
+}
+
+.touch-button {
+  width: var(--touch-size);
+  height: var(--touch-size);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 2px solid rgba(0, 255, 255, 0.7);
+  background: rgba(0, 20, 30, 0.55);
+  color: #0ff;
+  font-size: calc(var(--touch-size) * 0.4);
+  font-family: monospace;
+  line-height: 1;
+}
+.touch-button[aria-pressed='true'] {
+  background: rgba(0, 200, 220, 0.55);
+  color: #fff;
+}
+.touch-button--jump {
+  width: calc(var(--touch-size) * 1.2);
+  height: calc(var(--touch-size) * 1.2);
+}
+.touch-button--pause,
+.touch-button--restart {
+  width: calc(var(--touch-size) * 0.6);
+  height: calc(var(--touch-size) * 0.6);
+  font-size: calc(var(--touch-size) * 0.24);
+}

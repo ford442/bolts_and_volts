@@ -124,7 +124,10 @@ struct Collectible {
     bool collected = false;
 };
 
-struct InputState { bool left; bool right; bool jump; bool abilityKey; };
+// What the keys said for one tick. Everything here is a held state; the simulation finds the edges itself (a press
+// of `jump`, `abilityKey` or `swap` is false -> true between two calls). `swap` is the character key: Bolts <-> Volts,
+// or on a two-dog level control to the other dog. Being part of the tick's input, it is recorded and replayed with it.
+struct InputState { bool left; bool right; bool jump; bool abilityKey; bool swap; };
 
 // Crosses the JS boundary as an int (FrameLayout header slot ANIM_STATE); keep values in sync with
 // `AnimState` in src/game/snapshot.ts.

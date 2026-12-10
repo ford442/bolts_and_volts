@@ -34,13 +34,20 @@
 
 .game-controls {
   position: absolute;
-  top: 10px;
-  right: 10px;
+  top: max(10px, env(safe-area-inset-top));
+  right: max(10px, env(safe-area-inset-right));
   z-index: 10;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   gap: 4px;
+}
+/* The column is as wide as its widest child: only the controls themselves take the mouse, not the space beside them. */
+.game-controls {
+  pointer-events: none;
+}
+.game-controls > * {
+  pointer-events: auto;
 }
 
 .game-control {
@@ -71,7 +78,11 @@ button.game-control {
   opacity: 1;
 }
 
-.game-help {
+.game-controls > .game-help {
+  /* Text only: the mouse (authoring mode reads it) passes through to the canvas. */
+  pointer-events: none;
+  max-width: 340px;
+  text-align: right;
   font-size: 11px;
   opacity: 0.7;
   font-family: monospace;
@@ -79,8 +90,9 @@ button.game-control {
 }
 
 .game-level-info {
-  left: 10px;
-  top: 10px;
+  pointer-events: none;
+  left: max(10px, env(safe-area-inset-left));
+  top: max(10px, env(safe-area-inset-top));
   color: #0ff;
   background: rgba(0, 0, 0, 0.6);
   padding: 6px;
@@ -100,8 +112,10 @@ button.game-control {
 }
 
 .game-level-id {
-  left: 10px;
-  bottom: 10px;
+  /* Bottom centre: the touch buttons own the bottom corners. */
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: max(10px, env(safe-area-inset-bottom));
   color: #0ff;
   background: rgba(0, 0, 0, 0.6);
   padding: 6px;
@@ -118,11 +132,11 @@ button.game-control {
   pointer-events: none;
 }
 .game-readout--cull {
-  right: 10px;
+  right: max(10px, env(safe-area-inset-right));
   color: #f80;
 }
 .game-readout--authoring {
-  left: 10px;
+  left: max(10px, env(safe-area-inset-left));
   color: #ff0;
 }
 .game-readout__note {
@@ -132,7 +146,7 @@ button.game-control {
 
 .game-issues {
   left: 50%;
-  top: 10px;
+  top: max(10px, env(safe-area-inset-top));
   transform: translateX(-50%);
   z-index: 31;
   max-width: 40%;
@@ -265,4 +279,67 @@ button.game-control {
 }
 .game-overlay-button--primary {
   background: #044;
+}
+
+.game-overlay-button--small {
+  padding: 4px 10px;
+  font-size: 0.8rem;
+}
+.game-replay {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  font-family: monospace;
+  font-size: 0.85rem;
+  color: #0ff;
+  text-align: center;
+  max-width: 90%;
+}
+
+/* --- small screens and touch ------------------------------------------------------------------------------------- */
+
+/* A phone held sideways: keep the HUD to what a player needs while playing. The key help is for keyboards, and the
+   level description and author are in the level select anyway. */
+@media (max-width: 720px), (max-height: 460px) {
+  .game-help,
+  .game-level-info__description,
+  .game-level-info__author,
+  .game-level-id {
+    display: none;
+  }
+  .game-level-info {
+    max-width: 34%;
+    font-size: 11px;
+    padding: 4px 6px;
+  }
+  .game-controls {
+    max-width: 34%;
+    gap: 3px;
+  }
+  select.game-control {
+    max-width: 100%;
+  }
+  .game-overlay {
+    font-size: 0.9rem;
+  }
+}
+
+/* A finger needs bigger targets than a mouse. */
+@media (pointer: coarse) {
+  select.game-control,
+  button.game-control,
+  .game-overlay-button {
+    min-height: 40px;
+  }
+  button.game-control {
+    padding: 4px 10px;
+    font-size: 13px;
+  }
+  select.game-control {
+    font-size: 14px;
+  }
+  .game-controls input[type='range'] {
+    min-height: 32px;
+  }
 }

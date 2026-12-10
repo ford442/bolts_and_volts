@@ -34,7 +34,7 @@ export const loadNodeWasm = (): Promise<GameModule> => {
 export const readLevelFile = (file: string): unknown =>
   JSON.parse(readFileSync(fileURLToPath(new URL(`../../public/levels/${file}`, import.meta.url)), 'utf8'));
 
-export type Keys = { left?: boolean; right?: boolean; jump?: boolean; ability?: boolean };
+export type Keys = { left?: boolean; right?: boolean; jump?: boolean; ability?: boolean; swap?: boolean };
 
 export type RunReport = {
   completed: boolean;
@@ -83,7 +83,7 @@ export class Bot {
   /** Run one tick with `keys` held. */
   step(keys: Keys = {}): void {
     if (this.ticks >= this.maxTicks) throw new Error(`plan ran past ${this.maxTicks} ticks (at x ${this.x.toFixed(2)}, y ${this.y.toFixed(2)})`);
-    this.game.handleInput({ left: !!keys.left, right: !!keys.right, jump: !!keys.jump, abilityKey: !!keys.ability });
+    this.game.handleInput({ left: !!keys.left, right: !!keys.right, jump: !!keys.jump, abilityKey: !!keys.ability, swap: !!keys.swap });
     this.game.update(1 / 60);
     this.ticks++;
     this.capture();
@@ -121,10 +121,9 @@ export class Bot {
     return this.hold(extra, 1);
   }
 
-  /** C: switch character, or swap dogs on a two-dog level. */
+  /** C: switch character, or swap dogs on a two-dog level. The key goes down for one tick (a tick input, like every key). */
   swap(): this {
-    this.game.switchCharacter();
-    return this.hold({}, 1);
+    return this.hold({ swap: true }, 1);
   }
 
   private capture(): void {

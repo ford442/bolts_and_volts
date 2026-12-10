@@ -40,6 +40,9 @@ Silly, but with real danger and action. Expect sarcastic robot dialogue, over-th
 - Manifest-driven multi-map selection with in-game switching
 - Particle effects
 - Sound event hooks
+- Keyboard, gamepad and touch controls, all rebindable (Settings)
+- Replays: your best run per level races you as a ghost, and a run exports and imports as a short code (`docs/architecture/replays.md`)
+- Installable and playable offline (PWA); on a phone the game fills the screen
 
 > Full schema (all fields, defaults, examples): [`docs/architecture/level-format.md`](./docs/architecture/level-format.md)
 
@@ -89,6 +92,7 @@ npm run dev
 
 ```bash
 npm run test       # Vitest unit tests
+npm run test:sim   # native C++ simulation tests, including the golden replay of every level (host compiler only)
 npm run test:e2e   # Playwright smoke test with a stubbed WASM module
 npm run lint
 ```

@@ -23,3 +23,6 @@ export const characterPresentation = (character: number): CharacterPresentation 
 /** The tint's colour as CSS, so the HUD accent always matches the sprite. */
 export const tintToCss = (tint: Tint): string =>
   `rgb(${tint.slice(0, 3).map((channel) => Math.round(channel * 255)).join(', ')})`;
+
+/** The ghost of a recorded run: every dog drawn pale, whoever it was (the sheet is blue, so drop its hue first). */
+export const GHOST_TINT: Tint = [0.8, 0.9, 1.0, 1.0];
