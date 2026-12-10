@@ -1,30 +1,44 @@
 import { describe, expect, it } from 'vitest';
-import { AnimState, FRAME, createFrameState, readFrame, viewFrame } from '../../src/game/snapshot';
+import { AnimState, CatState, FRAME, createFrameState, readFrame, viewFrame } from '../../src/game/snapshot';
 
 /** Build a snapshot the way Game::captureFrame lays it out. */
 const pack = (opts: {
   hazards?: number[][];
   payloads?: number[][];
   terminals?: number[][];
+  doors?: number[][];
+  plates?: number[][];
+  crates?: number[][];
+  collectibles?: number[][];
   movers?: number[][];
+  broken?: number[];
+  cats?: number[][];
+  partners?: number[][];
   particles?: number[][];
   header?: Partial<Record<keyof typeof FRAME, number>>;
 }): Float32Array => {
-  const particles = opts.particles ?? [];
-  const hazards = opts.hazards ?? [];
-  const payloads = opts.payloads ?? [];
-  const terminals = opts.terminals ?? [];
-  const movers = opts.movers ?? [];
+  const blocks = {
+    HAZARD_COUNT: opts.hazards ?? [],
+    PAYLOAD_COUNT: opts.payloads ?? [],
+    TERMINAL_COUNT: opts.terminals ?? [],
+    DOOR_COUNT: opts.doors ?? [],
+    PLATE_COUNT: opts.plates ?? [],
+    CRATE_COUNT: opts.crates ?? [],
+    COLLECTIBLE_COUNT: opts.collectibles ?? [],
+    MOVER_COUNT: opts.movers ?? [],
+    BROKEN_COUNT: (opts.broken ?? []).map((i) => [i]),
+    CAT_COUNT: opts.cats ?? [],
+    PARTNER_COUNT: opts.partners ?? [],
+    PARTICLE_COUNT: opts.particles ?? [],
+  } as const;
   const header = new Array(FRAME.HEADER_SIZE).fill(0);
   for (const [key, value] of Object.entries(opts.header ?? {})) header[FRAME[key as keyof typeof FRAME]] = value;
-  header[FRAME.PARTICLE_COUNT] = particles.length;
-  header[FRAME.HAZARD_COUNT] = hazards.length;
-  header[FRAME.PAYLOAD_COUNT] = payloads.length;
-  header[FRAME.TERMINAL_COUNT] = terminals.length;
-  header[FRAME.MOVER_COUNT] = movers.length;
-  return new Float32Array([
-    ...header, ...hazards.flat(), ...payloads.flat(), ...terminals.flat(), ...movers.flat(), ...particles.flat(),
-  ]);
+  const body: number[] = [];
+  for (const [key, rows] of Object.entries(blocks)) {
+    header[FRAME[key as keyof typeof blocks]] = rows.length;
+    body.push(...rows.flat());
+  }
+  return new Float32Array([...header, ...body]);
 };
 
 describe('readFrame', () => {
@@ -96,15 +110,55 @@ describe('readFrame', () => {
     expect(() => readFrame(new Float32Array(3), createFrameState())).toThrow(/too short/);
   });
 
-  it('carries no static geometry: the body starts with the entities, and slots 12-13 are ignored', () => {
+  it('decodes doors, plates, crates, collectibles, broken platforms, cats, the partner and the mission counters', () => {
+    const frame = readFrame(pack({
+      header: { MISSION_TICKS: 600, MISSION_RESPAWNS: 2, MISSION_COLLECTED: 1 },
+      terminals: [[12, 1, 0.5, 0.75, 0]],
+      doors: [[4, 0, 0.5, 3, 1]],
+      plates: [[2, -1, 1, 0.25, 0]],
+      crates: [[6, 0, 1, 1, 0], [7, 0, 1, 1, 1]],
+      collectibles: [[9, 2, 0.5, 0.5, 1]],
+      movers: [[2, 8.5, -1.5]],
+      broken: [3, 5],
+      cats: [[10, 0, 0.75, 0.5, CatState.Pounce, 1]],
+      partners: [[-3, 0, 0.5, 0.75, AnimState.Run, 2, 1, 1, 2]],
+      particles: [[1, 2, 0.125, 0.5]],
+    }), createFrameState());
+    expect(frame.doors).toEqual([{ position: { x: 4, y: 0 }, size: { x: 0.5, y: 3 }, flag: true }]);
+    expect(frame.plates).toEqual([{ position: { x: 2, y: -1 }, size: { x: 1, y: 0.25 }, flag: false }]);
+    expect(frame.crates.map((c) => c.flag)).toEqual([false, true]);
+    expect(frame.collectibles).toEqual([{ position: { x: 9, y: 2 }, size: { x: 0.5, y: 0.5 }, flag: true }]);
+    expect(frame.movers).toEqual([{ index: 2, position: { x: 8.5, y: -1.5 } }]);
+    expect(frame.broken).toEqual([3, 5]);
+    expect(frame.cats).toEqual([{ position: { x: 10, y: 0 }, size: { x: 0.75, y: 0.5 }, state: CatState.Pounce, facingLeft: true }]);
+    expect(frame.partners).toEqual([{
+      position: { x: -3, y: 0 },
+      size: { x: 0.5, y: 0.75 },
+      anim: { state: AnimState.Run, frame: 2, facingLeft: true },
+      character: 1,
+      abilityState: 2,
+    }]);
+    expect(frame.mission).toEqual({ ticks: 600, respawns: 2, collected: 1 });
+    expect(frame.particles).toEqual([{ position: { x: 1, y: 2 }, size: 0.125, lifeRatio: 0.5 }]);
+
+    const out = createFrameState();
+    readFrame(pack({ broken: [1], cats: [[0, 0, 1, 1, 0, 0]], partners: [[0, 0, 1, 1, 0, 0, 0, 1, 0]] }), out);
+    readFrame(pack({}), out);
+    expect(out.broken).toEqual([]);
+    expect(out.cats).toEqual([]);
+    expect(out.partners).toEqual([]);
+    const withPartner = pack({ partners: [[0, 0, 1, 1, 0, 0, 0, 1, 0]] });
+    expect(() => readFrame(withPartner.subarray(0, withPartner.length - 1), createFrameState())).toThrow(/truncated/);
+  });
+
+  it('carries no static geometry: the body starts with the entities, and reserved slot 27 is ignored', () => {
     // Platforms and goals are uploaded once with loadLevel (SceneAssets in src/game/loop.ts), not every frame.
     expect(Object.keys(FRAME)).not.toContain('PLATFORM_COUNT');
     expect(Object.keys(FRAME)).not.toContain('GOAL_COUNT');
     expect(Object.keys(FRAME)).not.toContain('BOX_STRIDE');
     const data = pack({ hazards: [[8, -1, 0.75, 0.5, 1]] });
     expect(data.length).toBe(FRAME.HEADER_SIZE + FRAME.ENTITY_STRIDE);
-    data[12] = 99; // reserved: the old platform and goal counts, which must not shift the body any more
-    data[13] = 99;
+    data[27] = 99; // reserved, so it must not shift the body
     const frame = readFrame(data, createFrameState());
     expect(frame).not.toHaveProperty('platforms');
     expect(frame).not.toHaveProperty('goals');

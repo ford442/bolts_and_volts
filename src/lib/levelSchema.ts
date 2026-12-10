@@ -64,6 +64,17 @@ const size = vec2('Full width and height, world units.');
 const label = v.optional(v.pipe(v.unknown(), v.description('Free-form note for authors; ignored by the game.')));
 
 const BOX_ITEM = 'object { position, size }';
+
+/** A door or hazard name that plates and terminals refer to in their `target`. */
+const IdSchema = v.pipe(
+  v.string(),
+  v.check((value) => value.trim() !== ''),
+  v.description('A name for this entry; plates and terminals name it in `target`. Doors and hazards share one namespace.'),
+);
+const targetId = (description: string) =>
+  withHint(v.pipe(v.string(), v.check((value) => value.trim() !== ''), v.description(description)), {
+    expected: 'non-empty id of a door or hazard',
+  });
 const entryHint = (expected: string): Hint => ({ expected, severity: 'error', effect: 'entry skipped' });
 
 // Optional value whose invalid form is a warning with `effect` (the loader then uses its default).
@@ -120,9 +131,15 @@ export const PlatformSchema = withHint(
         { severity: 'warning', effect: 'ignored, platform is solid on every side' },
       ),
       patrol: v.optional(PlatformPatrolSchema),
+      breakable: withHint(
+        v.optional(
+          v.pipe(v.boolean(), v.description('true: a ground pound coming down onto it destroys it (and keeps going).')),
+        ),
+        { severity: 'warning', effect: 'ignored, platform cannot be broken' },
+      ),
       label,
     }),
-    v.description('A solid box (or a one-way, or a moving platform).'),
+    v.description('A solid box (or a one-way, a moving or a breakable platform).'),
   ),
   entryHint(BOX_ITEM),
 );
@@ -148,8 +165,18 @@ const HazardPatrolSchema = withHint(
 
 export const HazardSchema = withHint(
   v.pipe(
-    v.object({ position, size, patrol: v.optional(HazardPatrolSchema), label }),
-    v.description('Touching it while enabled respawns the player.'),
+    v.object({
+      id: withHint(v.optional(IdSchema), {
+        expected: 'non-empty id string',
+        severity: 'warning',
+        effect: 'ignored, no plate or terminal can switch it off',
+      }),
+      position,
+      size,
+      patrol: v.optional(HazardPatrolSchema),
+      label,
+    }),
+    v.description('Touching it while enabled respawns the player. A terminal or plate naming its `id` switches it off.'),
   ),
   entryHint('object { position, size, patrol? }'),
 );
@@ -158,18 +185,111 @@ export const TerminalSchema = withHint(
   v.object({
     position,
     size,
-    disablesHazard: withHint(
-      v.pipe(
-        v.number(),
-        v.integer(),
-        v.minValue(0),
-        v.description("Index into the level's valid hazards that Volts disables with the ability key."),
+    target: withHint(
+      v.optional(
+        v.pipe(
+          v.string(),
+          v.check((value) => value.trim() !== ''),
+          v.description('Id of the door Volts opens, or the hazard Volts switches off, with the ability key (for good).'),
+        ),
       ),
-      { expected: 'integer index into hazards (>= 0)' },
+      { expected: 'non-empty id of a door or hazard', severity: 'warning', effect: 'ignored, terminal does nothing' },
+    ),
+    disablesHazard: withHint(
+      v.optional(
+        v.pipe(
+          v.number(),
+          v.integer(),
+          v.minValue(0),
+          v.description("Deprecated (use `target`): index into the level's valid hazards that Volts disables."),
+        ),
+      ),
+      { expected: 'integer index into hazards (>= 0)', severity: 'warning', effect: 'ignored, terminal does nothing' },
     ),
     label,
   }),
-  entryHint('object { position, size, disablesHazard }'),
+  entryHint('object { position, size, target }'),
+);
+
+export const DoorSchema = withHint(
+  v.pipe(
+    v.object({ id: withHint(IdSchema, { expected: 'non-empty id string' }), position, size, label }),
+    v.description('A solid box that opens while a plate or terminal naming its `id` is active.'),
+  ),
+  entryHint('object { id, position, size }'),
+);
+
+export const PlateSchema = withHint(
+  v.pipe(
+    v.object({
+      position,
+      size,
+      target: targetId('Id of the door it opens, or the hazard it switches off, while pressed.'),
+      latch: withHint(
+        v.optional(v.pipe(v.boolean(), v.description('true: stays pressed for good after the first press.'))),
+        { severity: 'warning', effect: 'ignored, the plate springs back' },
+      ),
+      label,
+    }),
+    v.description('Pressed while a crate or Bolts is on it (Volts is too light).'),
+  ),
+  entryHint('object { position, size, target }'),
+);
+
+const CatPatrolSchema = withHint(
+  v.pipe(
+    v.object({
+      x0: finite('Left end of its range.'),
+      x1: finite('Right end of its range (x0 and x1 are swapped if reversed).'),
+      speed: finite('Pacing speed, units per second (0: it sits, and pounces in place).'),
+    }),
+    v.description('Paces x in [x0, x1]; a pounce never leaves that range.'),
+  ),
+  {
+    expected: '{ "x0": number, "x1": number, "speed": number }',
+    severity: 'warning',
+    effect: 'ignored, the cat sits where it is',
+    entriesEffect: 'patrol ignored, the cat sits where it is',
+  },
+);
+
+export const CatSchema = withHint(
+  v.pipe(
+    v.object({
+      position,
+      size,
+      patrol: v.optional(CatPatrolSchema),
+      faceLeft: withHint(
+        v.optional(v.pipe(v.boolean(), v.description('true: starts looking left (default: right).'))),
+        { severity: 'warning', effect: 'ignored, the cat starts facing right' },
+      ),
+      label,
+    }),
+    v.description(
+      'A space cat: pounces at a dog it sees ahead of it; touching it respawns the dog; a ground pound stuns it.',
+    ),
+  ),
+  entryHint('object { position, size, patrol? }'),
+);
+
+export const DialogueSchema = withHint(
+  v.pipe(
+    v.object({
+      position,
+      size,
+      text: withHint(
+        v.pipe(v.string(), v.check((value) => value.trim() !== ''), v.description('The line shown.')),
+        { expected: 'non-empty string' },
+      ),
+      speaker: withHint(
+        v.optional(v.pipe(v.string(), v.description('Who says it, shown before the line (e.g. "Bolts").'))),
+        { severity: 'warning', effect: 'ignored, the line has no speaker' },
+      ),
+      label,
+    }),
+    v.description('The first time the dog you drive enters it, its line is shown for a few seconds.'),
+  ),
+  entryHint('object { position, size, text }'),
 );
 
 export const LauncherSchema = withHint(
@@ -419,7 +539,7 @@ export const LevelSchema = withHint(
       payload: v.optional(PayloadSchema),
       terminals: boxArray(
         TerminalSchema,
-        'array of { position, size, disablesHazard }',
+        'array of { position, size, target }',
         'terminals ignored',
         'Volts uses one with the ability key to disable a hazard.',
       ),
@@ -428,6 +548,43 @@ export const LevelSchema = withHint(
         'array of { position, size, velocity }',
         'launchers ignored',
         "Entering one sets the player's velocity.",
+      ),
+      partner: withHint(
+        v.optional(
+          vec2('Present: a second dog starts here. Bolts starts at `spawn`, Volts here, and C swaps between them.'),
+        ),
+        { severity: 'error', effect: 'partner ignored, one dog' },
+      ),
+      doors: boxArray(
+        DoorSchema,
+        'array of { id, position, size }',
+        'doors ignored',
+        'Solid boxes that plates and terminals open by id.',
+      ),
+      crates: boxArray(
+        TriggerBoxSchema,
+        'array of { position, size }',
+        'crates ignored',
+        'Heavy boxes: they fall, hold plates down, and break under a ground pound.',
+      ),
+      plates: boxArray(
+        PlateSchema,
+        'array of { position, size, target }',
+        'plates ignored',
+        'Pressure plates: pressed by a crate or Bolts.',
+      ),
+      cats: boxArray(CatSchema, 'array of { position, size, patrol? }', 'cats ignored', 'Space cats.'),
+      collectibles: boxArray(
+        TriggerBoxSchema,
+        'array of { position, size }',
+        'collectibles ignored',
+        'Picked up on touch; counted in the mission results.',
+      ),
+      dialogue: boxArray(
+        DialogueSchema,
+        'array of { position, size, text }',
+        'dialogue ignored',
+        'Boxes that show a line the first time the driven dog enters them.',
       ),
       backgroundLayers: boxArray(
         BackgroundLayerSchema,
@@ -468,15 +625,19 @@ type Box = { position: Vec2; size: Vec2 };
 export type PlatformPatrol = v.InferOutput<typeof PlatformPatrolSchema>;
 export type HazardPatrol = v.InferOutput<typeof HazardPatrolSchema>;
 /**
- * A platform as C++ reads it. `oneWay` is only ever `true` when present (a solid box otherwise); `patrol` only when all
- * five numbers are finite. C++ still keeps a zero-length or zero-speed patrol static.
+ * A platform as C++ reads it. `oneWay` and `breakable` are only ever `true` when present; `patrol` only when all five
+ * numbers are finite. C++ still keeps a zero-length or zero-speed patrol static.
  */
-export type CorePlatform = Box & { oneWay?: true; patrol?: PlatformPatrol };
+export type CorePlatform = Box & { oneWay?: true; breakable?: true; patrol?: PlatformPatrol };
 /** Trigger box; entering it replaces the player's velocity with `velocity`. */
 export type CoreLauncher = Box & Pick<v.InferOutput<typeof LauncherSchema>, 'velocity'>;
-export type CoreHazard = Box & { patrol?: HazardPatrol };
-/** `disablesHazard` indexes the level's *valid* hazards (dropped entries do not count). */
-export type CoreTerminal = Box & Pick<v.InferOutput<typeof TerminalSchema>, 'disablesHazard'>;
+export type CoreHazard = Box & { id?: string; patrol?: HazardPatrol };
+/** `target` is a door or hazard id (a legacy `disablesHazard` index arrives converted to one). */
+export type CoreTerminal = Box & { target?: string };
+export type CoreDoor = Box & { id: string };
+export type CorePlate = Box & { target: string; latch?: true };
+export type CatPatrol = v.InferOutput<typeof CatPatrolSchema>;
+export type CoreCat = Box & { patrol?: CatPatrol; faceLeft?: true };
 
 /**
  * The subset of a level that `Game::loadLevel` reads, already normalized: every entry is complete and every number
@@ -495,6 +656,15 @@ export type CoreLevel = Pick<LevelFile, 'name' | 'description' | 'spawn' | 'kill
   payload?: Box;
   terminals?: CoreTerminal[];
   launchers?: CoreLauncher[];
+  /** Present: two dogs, Bolts at `spawn` and Volts here. */
+  partner?: Vec2;
+  doors?: CoreDoor[];
+  crates?: Box[];
+  plates?: CorePlate[];
+  cats?: CoreCat[];
+  collectibles?: Box[];
+  /** The boxes only: the lines stay on the TypeScript side (`LevelData.dialogue`). */
+  dialogue?: Box[];
 };
 
 // --- interpreting the schemas -----------------------------------------------------------------------------------------

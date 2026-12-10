@@ -241,6 +241,12 @@ const RULES: Record<string, Rule> = {
   'terminals[].disablesHazard': (node, walk) => {
     const target = node.value as number | null | undefined;
     if (typeof target !== 'number') return;
+    const terminal = node.parent as Record<string, unknown>;
+    if (terminal.target !== undefined) {
+      walk.add('warning', node.path, 'either target or disablesHazard', 'both', 'disablesHazard ignored, target wins');
+      return;
+    }
+    walk.add('warning', node.path, '"target": a hazard id (give the hazard an "id")', `number ${target}`, 'deprecated, still loaded as that hazard');
     const keptHazards = walk.keptHazardIndex.filter((index) => index !== null).length;
     if (target >= keptHazards) {
       walk.add('warning', node.path, `an index below ${keptHazards} (the number of valid hazards)`, `number ${target}`, 'terminal disables nothing');
@@ -250,7 +256,37 @@ const RULES: Record<string, Rule> = {
     }
   },
 
+  'terminals[]': (node, walk) => {
+    if (node.value && node.raw && isPlainObject(node.raw) && node.raw.target === undefined && node.raw.disablesHazard === undefined) {
+      walk.add('warning', `${node.path}.target`, 'id of a door or hazard', undefined, 'terminal does nothing');
+    }
+  },
+
   'launchers[].size': positiveSize('launcher has no area to touch'),
+  'doors[].size': positiveSize('door blocks nothing'),
+  'crates[].size': positiveSize('crate has no body'),
+  'plates[].size': positiveSize('plate can never be pressed'),
+  'cats[].size': positiveSize('cat has no body'),
+  'cats[].patrol': (node, walk) => {
+    const patrol = node.value as { x0: number; x1: number; speed: number } | null | undefined;
+    if (!patrol) return;
+    const { x0, x1, speed } = patrol;
+    if (x0 > x1) walk.add('warning', node.path, 'x0 <= x1', `x0 ${x0}, x1 ${x1}`, 'endpoints swapped');
+    if (speed < 0) walk.add('warning', `${node.path}.speed`, 'number >= 0', `number ${speed}`, 'using its absolute value');
+    const catPath = node.path.slice(0, -'.patrol'.length);
+    const position = walk.valueAt(`${catPath}.position`) as Vec | null | undefined;
+    if (position && (position.x < Math.min(x0, x1) || position.x > Math.max(x0, x1))) {
+      walk.add('warning', `${catPath}.position.x`, `a value in [${Math.min(x0, x1)}, ${Math.max(x0, x1)}]`, `number ${position.x}`, 'clamped into the patrol range');
+    }
+  },
+  'collectibles[].size': positiveSize('collectible can never be picked up'),
+  'dialogue[].size': positiveSize('line is never shown'),
+  partner: (node, walk) => {
+    const partner = node.value as Vec | null | undefined;
+    if (partner && outsideBounds(walk, partner)) {
+      walk.add('warning', node.path, 'a point inside bounds', `(${partner.x}, ${partner.y}) outside bounds`, 'the second dog may start off camera');
+    }
+  },
 
   'backgroundLayers[].image': (node, walk) => {
     if (node.value) checkImagePath(walk, node.path, node.raw, 'entry skipped');
@@ -297,6 +333,57 @@ const RULES: Record<string, Rule> = {
       walk.add('warning', `${node.path}.uv`, '[x, y, w, h] — 4 finite numbers with w > 0 and h > 0', Array.isArray(uv) ? `array ${JSON.stringify(uv)}` : uv, 'ignored, whole image used');
     }
   },
+};
+
+/**
+ * Ids and targets, once every entry has been checked: doors and hazards share one namespace (the first entry with an
+ * id wins, as in the simulation), every plate and terminal target must name one, and a door nothing opens stays shut.
+ */
+RULES[''] = (_node, walk) => {
+  const owners = new Map<string, string>();
+  const claim = (list: string) => {
+    const items = walk.root[list];
+    if (!Array.isArray(items)) return;
+    items.forEach((_, index) => {
+      const path = `${list}[${index}]`;
+      const id = walk.valueAt(`${path}.id`);
+      if (!walk.valueAt(path) || typeof id !== 'string') return;
+      const first = owners.get(id);
+      if (first) walk.add('warning', `${path}.id`, 'an id no earlier door or hazard uses', id, `already used by ${first}: targets reach that one only`);
+      else owners.set(id, path);
+    });
+  };
+  claim('doors');
+  claim('hazards');
+
+  const targeted = new Set<string>();
+  const checkTargets = (list: string, what: string) => {
+    const items = walk.root[list];
+    if (!Array.isArray(items)) return;
+    items.forEach((_, index) => {
+      const path = `${list}[${index}]`;
+      const target = walk.valueAt(`${path}.target`);
+      if (!walk.valueAt(path) || typeof target !== 'string') return;
+      targeted.add(target);
+      if (!owners.has(target)) {
+        const known = [...owners.keys()];
+        walk.add('warning', `${path}.target`, known.length > 0 ? `one of: ${known.join(', ')}` : 'the id of a door or hazard', target, `${what} does nothing`);
+      }
+    });
+  };
+  checkTargets('plates', 'plate');
+  checkTargets('terminals', 'terminal');
+
+  const doors = walk.root.doors;
+  if (Array.isArray(doors)) {
+    doors.forEach((_, index) => {
+      const path = `doors[${index}]`;
+      const id = walk.valueAt(`${path}.id`);
+      if (walk.valueAt(path) && typeof id === 'string' && owners.get(id) === path && !targeted.has(id)) {
+        walk.add('warning', `${path}.id`, 'the target of a plate or terminal', id, 'no plate or terminal names it: the door never opens');
+      }
+    });
+  }
 };
 
 /** World layers: whether position and size may be absent, and how bad a bad one is, depend on the level's bounds. */

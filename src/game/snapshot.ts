@@ -4,7 +4,7 @@ import { FRAME } from './frameLayout';
 
 /**
  * Snapshot layout (`FRAME`): generated, with cpp/src/FrameLayout.hpp, from the one spec in scripts/gen-frame-layout.mjs.
- * Header slots 12-13 (the old platform and goal counts) and 19 are reserved.
+ * Header slot 27 is reserved.
  */
 export { FRAME };
 
@@ -15,13 +15,34 @@ export type AnimState = (typeof AnimState)[keyof typeof AnimState];
 /** `AbilityState` in cpp/src/Types.hpp. */
 export const AbilityState = { Ready: 0, Active: 1, Cooldown: 2 } as const;
 
+/** `CatState` in cpp/src/Types.hpp. */
+export const CatState = { Patrol: 0, Notice: 1, Pounce: 2, Recover: 3, Stunned: 4 } as const;
+
 export interface Box { position: Vec2; size: Vec2; }
 
 /**
- * A box with one state bit: hazard `enabled`, payload `carried`, terminal `used`. The renderer reads the flag;
- * the simulation owns it.
+ * A box with one state bit: hazard `enabled`, payload `carried`, terminal `used`, door `open`, plate `pressed`, crate
+ * `broken`, collectible `collected`. The renderer reads the flag; the simulation owns it.
  */
 export interface FlagBox extends Box { flag: boolean; }
+
+export interface CatView extends Box {
+  /** `CatState`. */
+  state: number;
+  facingLeft: boolean;
+}
+
+/** The dog the keys are not driving, on a two-dog level. */
+export interface DogView {
+  position: Vec2;
+  size: Vec2;
+  anim: PlayerAnimation;
+  character: number;
+  abilityState: number;
+}
+
+/** The run so far (frozen at the goal). Ticks are 1/60 s. */
+export interface MissionView { ticks: number; respawns: number; collected: number; }
 
 /** Where a moving platform is this frame. `index` is its position in the level's (valid) platforms. */
 export interface MoverView { index: number; position: Vec2; }
@@ -56,8 +77,22 @@ export interface FrameState {
   payloads: FlagBox[];
   /** `flag`: used. */
   terminals: FlagBox[];
+  /** `flag`: open. */
+  doors: FlagBox[];
+  /** `flag`: pressed. */
+  plates: FlagBox[];
+  /** `flag`: broken (no longer drawn). */
+  crates: FlagBox[];
+  /** `flag`: collected (no longer drawn). */
+  collectibles: FlagBox[];
   /** Ascending platform index. */
   movers: MoverView[];
+  /** Indices (into the level's platforms) of broken breakables, ascending. */
+  broken: number[];
+  cats: CatView[];
+  /** Zero or one entry. */
+  partners: DogView[];
+  mission: MissionView;
   particles: ParticleView[];
 }
 
@@ -71,7 +106,15 @@ export const createFrameState = (): FrameState => ({
   hazards: [],
   payloads: [],
   terminals: [],
+  doors: [],
+  plates: [],
+  crates: [],
+  collectibles: [],
   movers: [],
+  broken: [],
+  cats: [],
+  partners: [],
+  mission: { ticks: 0, respawns: 0, collected: 0 },
   particles: [],
 });
 
@@ -101,9 +144,19 @@ export const readFrame = (data: Float32Array, out: FrameState): FrameState => {
   const payloadCount = data[FRAME.PAYLOAD_COUNT];
   const terminalCount = data[FRAME.TERMINAL_COUNT];
   const moverCount = data[FRAME.MOVER_COUNT];
+  const doorCount = data[FRAME.DOOR_COUNT];
+  const plateCount = data[FRAME.PLATE_COUNT];
+  const crateCount = data[FRAME.CRATE_COUNT];
+  const collectibleCount = data[FRAME.COLLECTIBLE_COUNT];
+  const brokenCount = data[FRAME.BROKEN_COUNT];
+  const catCount = data[FRAME.CAT_COUNT];
+  const partnerCount = data[FRAME.PARTNER_COUNT];
   const expected = FRAME.HEADER_SIZE
-    + (hazardCount + payloadCount + terminalCount) * FRAME.ENTITY_STRIDE
+    + (hazardCount + payloadCount + terminalCount + doorCount + plateCount + crateCount + collectibleCount) * FRAME.ENTITY_STRIDE
     + moverCount * FRAME.MOVER_STRIDE
+    + brokenCount * FRAME.BROKEN_STRIDE
+    + catCount * FRAME.CAT_STRIDE
+    + partnerCount * FRAME.DOG_STRIDE
     + particleCount * FRAME.PARTICLE_STRIDE;
   if (data.length < expected) throw new Error(`frame snapshot truncated: ${data.length} < ${expected} floats`);
 
@@ -119,11 +172,18 @@ export const readFrame = (data: Float32Array, out: FrameState): FrameState => {
   out.character = data[FRAME.CHARACTER];
   out.abilityState = data[FRAME.ABILITY_STATE];
   out.abilityCooldown = data[FRAME.ABILITY_COOLDOWN];
+  out.mission.ticks = data[FRAME.MISSION_TICKS];
+  out.mission.respawns = data[FRAME.MISSION_RESPAWNS];
+  out.mission.collected = data[FRAME.MISSION_COLLECTED];
 
   let offset: number = FRAME.HEADER_SIZE;
   offset = readFlagBoxes(data, offset, hazardCount, out.hazards);
   offset = readFlagBoxes(data, offset, payloadCount, out.payloads);
   offset = readFlagBoxes(data, offset, terminalCount, out.terminals);
+  offset = readFlagBoxes(data, offset, doorCount, out.doors);
+  offset = readFlagBoxes(data, offset, plateCount, out.plates);
+  offset = readFlagBoxes(data, offset, crateCount, out.crates);
+  offset = readFlagBoxes(data, offset, collectibleCount, out.collectibles);
 
   const movers = out.movers;
   for (let i = 0; i < moverCount; i++) {
@@ -136,6 +196,52 @@ export const readFrame = (data: Float32Array, out: FrameState): FrameState => {
   }
   movers.length = moverCount;
   offset += moverCount * FRAME.MOVER_STRIDE;
+
+  const broken = out.broken;
+  for (let i = 0; i < brokenCount; i++) broken[i] = data[offset + i * FRAME.BROKEN_STRIDE];
+  broken.length = brokenCount;
+  offset += brokenCount * FRAME.BROKEN_STRIDE;
+
+  const cats = out.cats;
+  for (let i = 0; i < catCount; i++) {
+    const o = offset + i * FRAME.CAT_STRIDE;
+    let c = cats[i];
+    if (!c) cats[i] = c = { position: { x: 0, y: 0 }, size: { x: 0, y: 0 }, state: CatState.Patrol, facingLeft: false };
+    c.position.x = data[o];
+    c.position.y = data[o + 1];
+    c.size.x = data[o + 2];
+    c.size.y = data[o + 3];
+    c.state = data[o + 4];
+    c.facingLeft = data[o + 5] !== 0;
+  }
+  cats.length = catCount;
+  offset += catCount * FRAME.CAT_STRIDE;
+
+  const partners = out.partners;
+  for (let i = 0; i < partnerCount; i++) {
+    const o = offset + i * FRAME.DOG_STRIDE;
+    let d = partners[i];
+    if (!d) {
+      partners[i] = d = {
+        position: { x: 0, y: 0 },
+        size: { x: 0, y: 0 },
+        anim: { state: AnimState.Idle, frame: 0, facingLeft: false },
+        character: 0,
+        abilityState: AbilityState.Ready,
+      };
+    }
+    d.position.x = data[o];
+    d.position.y = data[o + 1];
+    d.size.x = data[o + 2];
+    d.size.y = data[o + 3];
+    d.anim.state = data[o + 4];
+    d.anim.frame = data[o + 5];
+    d.anim.facingLeft = data[o + 6] !== 0;
+    d.character = data[o + 7];
+    d.abilityState = data[o + 8];
+  }
+  partners.length = partnerCount;
+  offset += partnerCount * FRAME.DOG_STRIDE;
 
   const particles = out.particles;
   for (let i = 0; i < particleCount; i++) {

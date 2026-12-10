@@ -5,8 +5,9 @@
 // src/wasm/main.d.ts on every WASM build, and src/wasm/loader.ts imports its types. CI fails if the committed copy is stale.
 EMSCRIPTEN_BINDINGS(WASM_Venture) {
     emscripten::register_type<SoundCallback>("(soundName: string) => void");
-    emscripten::register_type<LevelCompleteCallback>("() => void");
+    emscripten::register_type<LevelCompleteCallback>("(results: MissionResults) => void");
     emscripten::register_type<CheckpointCallback>("(index: number) => void");
+    emscripten::register_type<DialogueCallback>("(index: number) => void");
     // Narrowed to CoreLevel by src/wasm/loader.ts (the generated file cannot import it).
     emscripten::register_type<LevelValue>("object");
 
@@ -15,6 +16,12 @@ EMSCRIPTEN_BINDINGS(WASM_Venture) {
         .field("right", &InputState::right)
         .field("jump", &InputState::jump)
         .field("abilityKey", &InputState::abilityKey);
+
+    emscripten::value_object<MissionResults>("MissionResults")
+        .field("ticks", &MissionResults::ticks)
+        .field("respawns", &MissionResults::respawns)
+        .field("collected", &MissionResults::collected)
+        .field("collectibles", &MissionResults::collectibles);
 
     // Per-frame render state crosses the boundary as one float buffer (captureFrame + framePtr,
     // read through HEAPF32), not as embind objects. Layout: FrameLayout in Types.hpp.
@@ -31,5 +38,7 @@ EMSCRIPTEN_BINDINGS(WASM_Venture) {
         .function("setLevelCompleteCallback", &Game::setLevelCompleteCallback)
         .function("setCheckpointCallback", &Game::setCheckpointCallback)
         .function("restoreCheckpoint", &Game::restoreCheckpoint)
+        .function("setDialogueCallback", &Game::setDialogueCallback)
+        .function("getResults", &Game::getResults)
         .function("switchCharacter", &Game::switchCharacter);
 }
