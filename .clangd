@@ -1,0 +1,4 @@
+# clangd reads compile_commands.json from the repo root: `npm run gen:compile-commands` writes it (it holds this
+# machine's emscripten paths, so it is not committed).
+CompileFlags:
+  CompilationDatabase: .

@@ -10,7 +10,7 @@
 ## Testing
 
 - [ ] `npm run lint`
-- [ ] `npx tsc --noEmit`
+- [ ] `npm run typecheck`
 - [ ] `npm run build` (or explain why skipped)
 - [ ] Manual gameplay checks (level load, movement, camera, rendering)
 

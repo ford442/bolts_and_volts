@@ -19,12 +19,16 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           cache: npm
 
       # Size budget for public/ (scripts/check-asset-budget.mjs): cheap, and the first thing a stray 8 MB texture trips.
       - name: Asset size budget
         run: npm run check:assets
+
+      # The WASM build's response file and the native tests (cpp/sim-sources.txt) must list the same C++ files.
+      - name: C++ source lists agree
+        run: npm run check:sources
 
       # Host g++ only (tests/native + cpp/src/sim); runs before emsdk is installed on purpose.
       - name: Simulation tests (native)
@@ -37,6 +41,14 @@ jobs:
 
       # emsdk pin: keep equal to the version in cpp/README.md ("Toolchain pin"). Bump both together, then replay a
       # native trace against the wasm build (see there): a compiler bump can change wasm float codegen.
+      # Advisory (never fails the build): bugprone and performance checks from .clang-tidy over the simulation.
+      - name: clang-tidy (non-blocking)
+        continue-on-error: true
+        run: |
+          command -v clang-tidy >/dev/null || sudo apt-get install -y --no-install-recommends clang-tidy
+          grep -v '^\s*#' cpp/sim-sources.txt | grep -v '^\s*$' \
+            | xargs clang-tidy --quiet -- -std=c++17 -Icpp/src
+
       - uses: mymindstorm/setup-emsdk@v14
         with:
           version: 6.0.13
@@ -55,7 +67,7 @@ jobs:
         run: npm run lint
 
       - name: Typecheck
-        run: npx tsc -b
+        run: npm run typecheck
 
       - name: Unit tests
         run: npm run test
@@ -65,6 +77,17 @@ jobs:
 
       - name: E2E tests
         run: npm run test:e2e
+
+      # The production build, served by `vite preview`: the real WASM module, no stub (playwright.real.config.ts).
+      # Fails when an embind export is renamed or FrameLayout drifts, while the stubbed lane above stays green.
+      - name: Production bundle
+        run: npx vite build
+
+      - name: Bundle size budget
+        run: npm run check:bundle
+
+      - name: E2E tests (real WASM)
+        run: npm run test:e2e:real
 
       - name: Upload Playwright report
         if: failure()

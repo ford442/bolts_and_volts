@@ -1,0 +1,10 @@
+# The simulation's translation units (no emscripten): the one list the native tests build (scripts/test-sim.sh).
+# cpp/emscripten-common.response must name exactly these, plus cpp/src/main.cpp and cpp/src/Game.cpp;
+# `npm run check:sources` (CI) fails when the two, or the directory, disagree. A new sim .cpp goes here and there.
+cpp/src/sim/Simulation.cpp
+cpp/src/sim/Collision.cpp
+cpp/src/sim/Movers.cpp
+cpp/src/sim/Triggers.cpp
+cpp/src/sim/Courier.cpp
+cpp/src/sim/Cats.cpp
+cpp/src/sim/PlatformGrid.cpp

@@ -1,0 +1,57 @@
+name: Deploy
+
+# Builds the production bundle and uploads dist/ with deploy.py. Manual (Actions tab > Deploy > Run workflow) or by
+# pushing a tag like v1.2.3. The credential is the DEPLOY_TOKEN Actions secret (Settings > Secrets and variables >
+# Actions), kept on a `production` environment so it can be given required reviewers; it is never in the repository.
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      # Same pin as ci.yml and cpp/README.md ("Toolchain pin").
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 6.0.13
+          actions-cache-folder: emsdk-cache
+
+      - run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Budgets
+        run: |
+          npm run check:assets
+          npm run check:bundle
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Upload dist/
+        env:
+          DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+        run: |
+          pip install requests
+          python deploy.py

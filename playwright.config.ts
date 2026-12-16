@@ -7,6 +7,8 @@ export default defineConfig({
   workers: 1,
   use: {
     baseURL: 'http://127.0.0.1:43187',
+    // Only for a machine whose Chromium is not the one Playwright expects (never needed in CI).
+    launchOptions: { executablePath: process.env.PW_CHROMIUM_PATH || undefined },
   },
   webServer: [
     {

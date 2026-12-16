@@ -13,7 +13,7 @@ Volts** (`bolts-and-volts` in npm); WASM-Venture is a historical codename.
 - [Roadmap](./docs/plans/PLAN.md) and [changelog](./CHANGELOG.md)
 - Tool entry points: [Claude](./CLAUDE.md), [Grok](./grok.md), and
   [Copilot](./.github/copilot-instructions.md)
-- [PR template](./pr_description.md)
+- [PR template](./.github/pull_request_template.md)
 
 ## Build and verification
 

@@ -23,11 +23,15 @@ fi
 OUT_DIR=build/native
 mkdir -p "$OUT_DIR"
 
+# The simulation sources come from cpp/sim-sources.txt (the one list; `npm run check:sources` compares it with the
+# WASM build's response file). `set -f` is on, so the list is read line by line, not globbed.
+SIM_SOURCES=$(grep -v '^[[:space:]]*#' cpp/sim-sources.txt | grep -v '^[[:space:]]*$')
+
 # -ffp-contract=off: no fused multiply-add (wasm has none), so the native float math matches the browser build.
+# shellcheck disable=SC2086
 "$CXX" -std=c++17 -O1 -g -Wall -Wextra -Werror -ffp-contract=off ${CXXFLAGS:-} \
   -Icpp/src -Itests/native -Itests/native/third_party \
-  tests/native/sim_tests.cpp tests/native/verbs_tests.cpp tests/native/replay_tests.cpp cpp/src/sim/Simulation.cpp cpp/src/sim/Collision.cpp cpp/src/sim/Movers.cpp \
-  cpp/src/sim/Triggers.cpp cpp/src/sim/Courier.cpp cpp/src/sim/Cats.cpp cpp/src/sim/PlatformGrid.cpp \
+  tests/native/sim_tests.cpp tests/native/verbs_tests.cpp tests/native/replay_tests.cpp $SIM_SOURCES \
   -o "$OUT_DIR/sim_tests"
 
 exec "$OUT_DIR/sim_tests" "$@"
