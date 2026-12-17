@@ -278,18 +278,18 @@ void Game::dispatchEvents() {
             case SimEventType::DialogueTriggered:
                 if (!dialogueCallback.isNull()) dialogueCallback(event.index);
                 break;
-            case SimEventType::PoundImpact:
+            case SimEventType::Respawned: playSound("respawn"); break;
+            case SimEventType::PayloadPickedUp: playSound("payload_pickup"); break;
+            case SimEventType::TerminalUsed: playSound("terminal"); break;
+            case SimEventType::PlatePressed: playSound("plate"); break;
+            case SimEventType::DoorOpened: playSound("door_open"); break;
+            case SimEventType::DoorClosed: playSound("door_close"); break;
+            case SimEventType::CatNoticed: playSound("cat_notice"); break;
+            case SimEventType::CatStunned: playSound("cat_stun"); break;
+            case SimEventType::Collected: playSound("collect"); break;
+            case SimEventType::PoundImpact:  // the same tick as Landed, which already sounds
             case SimEventType::HoverTick:
             case SimEventType::Running:
-            case SimEventType::Respawned:
-            case SimEventType::PayloadPickedUp:
-            case SimEventType::TerminalUsed:
-            case SimEventType::PlatePressed:
-            case SimEventType::DoorOpened:
-            case SimEventType::DoorClosed:
-            case SimEventType::CatNoticed:
-            case SimEventType::CatStunned:
-            case SimEventType::Collected:
                 break;
         }
     }
