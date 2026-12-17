@@ -1,6 +1,7 @@
 # Replays
 
-A run of a level is the level plus the keys held on every tick. The simulation is deterministic (fixed 1/60 step, no
+A run of a level is the level plus the keys held on every tick (a saved state, which jumps into the middle of one, is
+under [State](#state)). The simulation is deterministic (fixed 1/60 step, no
 RNG; the native build and the WASM build give bit-identical traces), so those keys replay the run exactly. Replays power
 the ghost, the best run per level, export/import by a short code, and the golden replays that prove each shipped level
 stays completable (`npm run test:sim` plays them in the native build).
@@ -74,6 +75,102 @@ count are the ones that play measured, not any header.
 `tests/replays/<id>.replay`: lines starting with `#` are comments, one of which carries the expected counts
 (`# ticks=NNN respawns=N collected=N/N`), then the replay's text form. Re-record after an intended change in simulation
 behaviour: bump `SIM_VERSION`, run `npm run record:replays`, and review the diff of the counts.
+
+## State
+
+A replay rebuilds a run from tick 0. A **state** (`SimState`, `cpp/src/sim/SimState.hpp`) jumps to the middle of one:
+a copy of the simulation's dynamic state that a simulation on the same level can restore, and then run on exactly as the
+original would have (same keys, same `stateHash` on every later tick, bit for bit). Uses, all on top of this: scrubbing a
+replay or ghost from keyframes, a practice rewind, an editor "playtest from here", rollback netcode.
+
+### What is in it
+
+Everything a tick can change: the dogs (body, character, ability and coyote/jump timers, the platform stood on, mover
+ghosts, trigger contacts, respawn point, animation), the driven dog, the camera, platform positions (movers and crates
+move), mover progress, broken/open flags, doors, crate fall speeds, plates, cats, collectibles, dialogue and goal flags,
+the mission counters and `completed`, the payload and its carrier, terminals, the active checkpoint, hazards, and the
+key latches (`jumpHeld_`, `abilityKeyHeld_`, `swapKeyHeld_`, `inputResync_`: a restored run sees the same press and
+release edges). Not in it: what `loadLevel` rebuilds from the level (the broadphase grid, mover indices, signal targets,
+bounds, kill plane, tuning, minimum platform sizes, the authored fields of every entity), scratch buffers, the events
+not yet drained, and the particles (cosmetic, `Game` only).
+
+The list is written once, in `cpp/src/sim/StateFields.hpp`: every data member of `Simulation`, and every field of every
+struct it keeps, is named there as **state**, **index** (state that indexes the dogs; a restore checks the bound),
+**fixed** (level data), **derived** (rebuilt by `loadLevel`) or **scratch**. Capture, restore, `stateHash` and the level
+fingerprint all walk that list. `tests/native/state_tests.cpp` reads the headers that declare those types and fails when
+a member is on none of these lists, or the list names a member that does not exist: a field nobody classified would be
+a silent desync after a restore, so adding one forces the decision.
+
+### Bytes
+
+Little-endian throughout. A 24-byte header, then the body:
+
+| bytes | field |
+| --- | --- |
+| 0..3 | magic `BVst` (`0x74735642` as a uint32) |
+| 4..7 | `SIM_STATE_FORMAT` (1), the layout version |
+| 8..11 | `SIM_VERSION` |
+| 12..19 | the level fingerprint (uint64): FNV-1a 64 over every field of the `LevelSpec` as the simulation received it |
+| 20..23 | the body's length in bytes |
+
+The body is the state fields in list order: a `bool` is one byte (0 or 1), a `float` its four bytes of bits (never
+recomputed, so `-0`, NaNs and denormals survive), an `int`, `size_t` or index a 32-bit integer (so a 64-bit host and
+wasm32 agree), an enum its value as an int32, a `std::vector` a uint32 length and then its elements, a `std::optional` a
+presence byte and then the value; a struct is its state fields in list order. Every vector's length is set by the
+level, so it is part of the layout, not of the state.
+
+`stateHash()` is FNV-1a 64 (offset `0xcbf29ce484222325`, prime `0x100000001b3`) of the body, computed without building
+it. `Game.stateHash()` returns it as 16 lowercase hex digits.
+
+On the shipped levels a state is 276 to 453 bytes. Saving or restoring one costs about a microsecond (natively and in
+WASM, about one tick's worth), so a keyframe every tick is affordable and a 300-state rewind buffer is about 136 KB.
+
+### Restoring
+
+`Simulation::restoreState` (`Game.loadState`) accepts only a state with the same magic, format, `SIM_VERSION` and level
+fingerprint, the same body length, and a body that decodes against this level (every vector length and optional,
+`bool`s 0 or 1, enums in range, indices in bounds, nothing left over). It checks the whole body before writing anything:
+a refused state changes nothing (`StateLoad` says why: `Damaged`, `OtherFormat`, `OtherVersion`, `OtherLevel`). A
+restore drops the events not yet drained; `Game` also clears the particles, as `loadLevel` does.
+
+From TypeScript, use `src/game/simState.ts`: `saveSimState(module, game)` copies a state out of the heap
+(`saveState()` then `statePtr()`), `restoreSimState(module, game, bytes, recorder)` writes it into `stateBuffer(size)`
+and calls `loadState`. A restored run is no longer the input stream since the load, so it must never become a best run,
+a ghost or an exported replay: `restoreSimState` clears the `ReplayRecorder` it is given (pass `null` only where nothing
+records).
+
+### Golden state traces
+
+`tests/replays/<id>.trace` holds `stateHash` after the load (tick 0), every 60th tick and the last tick of each golden
+replay, written by `npm run record:replays` from the native build. `npm run test:sim` reproduces them natively
+(`tests/native/state_tests.cpp`), and `tests/unit/goldenReplays.test.ts` through the WASM `Game` in CI. Together they
+are the native-vs-WASM determinism gate for every state field, not just for the counts: an emsdk bump that changes the
+float codegen fails there.
+
+A change to the state list or its encoding bumps `SIM_STATE_FORMAT` (old states are refused) and changes every hash:
+re-record with `npm run record:replays`. The `.replay` files must not change unless behaviour did.
+
+### What the tests prove
+
+- **Coverage:** every member classified (above), and the header reader itself is tested against an edited copy of
+  `Simulation.hpp`.
+- **Restore and run on:** on every shipped level with seeded random keys, a state captured every 25 ticks is restored
+  into the simulation itself (from another point of the run), a fresh one and one worn on another level, and the run
+  goes on with the same `stateHash`, the same events and the same publicly observable state on every tick. The last two
+  come from an oracle written independently of the list, on purpose: a state field wrongly listed as level data would
+  leave `stateHash` with the capture and be invisible to it. A scripted scene (a lift passing through a standing dog, a
+  checkpoint, a dialogue box, a goal) is restored at every tick, also into the simulation that already finished it.
+  Demoting a state field to level data in `StateFields.hpp` fails one of these: checked for 35 fields, one at a time
+  (a field no rule changes yet, like `PlayerBody::size`, would of course pass).
+- **Golden runs** restored part way complete on the same tick with the same counts.
+- **The format:** capture, restore, capture is a fixed point; every refusal leaves the simulation as it was; every
+  single-byte corruption of a state is either refused without a trace or restored byte for byte.
+- The same property runs on the real WASM (`tests/unit/simState.test.ts`), and the native suite under ASan and UBSan.
+
+Found on the way, not changed here: `loadLevel` keeps the first dog's animation (facing, frame, timer) from the
+previous level. No rule reads it, and the "pure reset" test compares only what rules read, so runs are unaffected (a fix
+would change the snapshot of the first frames), but the state hash of the same run can differ on a `Game` that played
+another level first. The golden traces are taken on fresh simulations.
 
 ## Later: leaderboards
 

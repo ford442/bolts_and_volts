@@ -42,6 +42,7 @@ float cooldownFor(CharacterType character) {
 } // namespace
 
 void Simulation::loadLevel(const LevelSpec& level) {
+    levelFingerprint_ = fingerprintLevel(level);
     platforms_ = level.platforms;
     levelPlatformCount_ = platforms_.size();
     buildMovers();

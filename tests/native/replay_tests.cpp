@@ -20,6 +20,7 @@
 
 #include "json.hpp"
 #include "level_reader.hpp"
+#include "random_keys.hpp"
 #include "replay_codec.hpp"
 #include "sim/SimVersion.hpp"
 
@@ -190,8 +191,10 @@ void foldValue(std::uint64_t& hash, const T& value) {
     fold(hash, &value, sizeof(T));
 }
 
-// Everything the rules keep that a run can read, as one hash, bit for bit.
-std::uint64_t stateHash(const Simulation& sim) {
+// Everything the rules keep that a run can read, as one hash, bit for bit. Narrower than Simulation::stateHash(), which
+// also covers what a load deliberately carries over and no rule reads: the held-key latches (the next input only
+// re-records them) and the animation of a dog that keeps its body.
+std::uint64_t runHash(const Simulation& sim) {
     std::uint64_t hash = 0xcbf29ce484222325ULL;
     for (const Dog& dog : sim.dogs()) {
         foldValue(hash, dog.body.position);
@@ -240,29 +243,6 @@ std::uint64_t stateHash(const Simulation& sim) {
     return hash;
 }
 
-// A fixed pseudo-random key pattern (an LCG, no <random>): each pattern holds its keys for a few ticks, so presses and
-// releases happen, and sometimes the character key.
-struct Keys {
-    std::uint32_t state;
-    int bits = 0;
-    int left = 0;
-    explicit Keys(std::uint32_t seed) : state(seed) {}
-    int next() {
-        if (left-- <= 0) {
-            state = state * 1664525u + 1013904223u;
-            const unsigned roll = state >> 16;
-            left = 3 + static_cast<int>(roll % 25);
-            bits = 0;
-            if (roll & 1) bits |= replay::RIGHT;
-            else if (roll & 2) bits |= replay::LEFT;
-            if (roll & 4) bits |= replay::JUMP;
-            if (((roll >> 3) & 7) == 0) bits |= replay::ABILITY;
-            if (((roll >> 6) & 15) == 0) bits |= replay::SWAP;
-        }
-        return bits;
-    }
-};
-
 void tickBits(Simulation& sim, int bits) {
     std::vector<SimEvent> events;
     sim.handleInput(replay::inputOf(bits));
@@ -295,7 +275,7 @@ TEST_CASE("loadLevel is a pure reset: a simulation with history runs a shipped l
             // then the target loaded over it.
             Simulation worn;
             start(worn, levelOf(before));
-            Keys history(12345u);
+            RandomKeys history(12345u);
             for (int t = 0; t < 400; ++t) tickBits(worn, history.next());
             // End on the other character (or the other dog): the state most likely to leak into the next load.
             tickBits(worn, 0);
@@ -305,13 +285,13 @@ TEST_CASE("loadLevel is a pure reset: a simulation with history runs a shipped l
             REQUIRE((worn.dogs().size() > 1 ? worn.activeIndex() == 1 : worn.character() == CharacterType::Volts));
             start(worn, spec);
 
-            REQUIRE(stateHash(fresh) == stateHash(worn));
-            Keys keys(777u);
+            REQUIRE(runHash(fresh) == runHash(worn));
+            RandomKeys keys(777u);
             for (int t = 0; t < 700; ++t) {
                 const int bits = keys.next();
                 tickBits(fresh, bits);
                 tickBits(worn, bits);
-                REQUIRE_MESSAGE(stateHash(fresh) == stateHash(worn),
+                REQUIRE_MESSAGE(runHash(fresh) == runHash(worn),
                                 "after " << before.id << ", " << target.id << " diverges at tick " << t + 1);
             }
             // And the level's own golden keys, which actually get somewhere.
@@ -323,7 +303,7 @@ TEST_CASE("loadLevel is a pure reset: a simulation with history runs a shipped l
                     tickBits(fresh, run.bits);
                     tickBits(worn, run.bits);
                     ++tick;
-                    REQUIRE_MESSAGE(stateHash(fresh) == stateHash(worn),
+                    REQUIRE_MESSAGE(runHash(fresh) == runHash(worn),
                                     "after " << before.id << ", " << target.id << " (golden keys) diverges at tick " << tick);
                 }
             }

@@ -23,7 +23,9 @@ import { loadNodeWasm, readLevelFile, wasmBuilt } from './wasmHarness';
  * level, each a complete run. The native test (tests/native/replay_tests.cpp, `npm run test:sim`) plays them against
  * the C++ simulation with its own level reader; here the files are checked against the TypeScript side (the level
  * text, the codec, the hash) and, when the WASM module is built, played through the real `Game` the browser uses, which
- * also proves the two level readers agree. CI builds the module before the unit tests.
+ * also proves the two level readers agree. Along the way `Game.stateHash()` must match tests/replays/<id>.trace, written
+ * by the native build: the native-vs-WASM determinism gate for every state field. CI builds the module before the unit
+ * tests.
  */
 
 const root = (path: string): string => fileURLToPath(new URL(`../../${path}`, import.meta.url));
@@ -38,6 +40,18 @@ type Golden = {
 
 const manifest = normalizeLevelManifest(JSON.parse(read('public/levels/manifest.json')));
 const coreLevel = (file: string) => normalizeLevelData(readLevelFile(file)).coreLevel;
+
+/** tests/replays/<id>.trace (tests/native/state_trace.hpp): stateHash() after the load, every 60th tick and the last. */
+const loadTrace = (id: string): Map<number, string> => {
+  const trace = new Map<number, string>();
+  for (const line of read(`tests/replays/${id}.trace`).split('\n')) {
+    if (line === '' || line.startsWith('#')) continue;
+    const match = /^(\d+) ([0-9a-f]{16})$/.exec(line);
+    if (!match) throw new Error(`${id}.trace: bad line "${line}"`);
+    trace.set(Number(match[1]), match[2]);
+  }
+  return trace;
+};
 
 const loadGolden = (id: string): Golden => {
   const lines = read(`tests/replays/${id}.replay`).split('\n');
@@ -62,10 +76,11 @@ describe('golden replays (files)', () => {
     expect(REPLAY_SIM_VERSION).toBe(Number(match![1]));
   });
 
-  it('has a level file and a replay for every shipped level, and nothing else', () => {
+  it('has a level file, a replay and a state trace for every shipped level, and nothing else', () => {
     const ids = manifest.map((entry) => entry.id).sort();
     const stems = (dir: string, extension: string) => readdirSync(root(dir)).filter((name) => name.endsWith(extension)).map((name) => name.slice(0, -extension.length)).sort();
     expect(stems('tests/replays', '.replay')).toEqual(ids);
+    expect(stems('tests/replays', '.trace')).toEqual(ids);
     expect(stems('tests/replays/levels', '.json')).toEqual(ids);
   });
 
@@ -100,15 +115,24 @@ describe.skipIf(!wasmBuilt)('golden replays (real WASM)', () => {
     while (games.length) games.pop()?.delete();
   });
 
-  it.each(manifest.map((entry) => [entry.id, entry.file] as const))('%s completes with the recorded counts', (id, file) => {
+  it.each(manifest.map((entry) => [entry.id, entry.file] as const))('%s completes with the recorded counts and the native state trace', (id, file) => {
     const golden = loadGolden(id);
+    const trace = loadTrace(id);
     const game = new module.Game();
     games.push(game);
-    const result = playReplay(game, coreLevel(file), golden.replay);
+    // Tick 0: right after the load (playReplay loads again; a load with no tick between leaves the same state).
+    game.loadLevel(coreLevel(file));
+    const seen = new Map<number, string>([[0, game.stateHash()]]);
+    const result = playReplay(game, coreLevel(file), golden.replay, (tick) => {
+      if (trace.has(tick)) seen.set(tick, game.stateHash());
+    });
     expect(result.completed, result.completed ? '' : result.reason).toBe(true);
     if (!result.completed) return;
     expect(result.results).toEqual(golden.counts);
     expect(result.ticks).toBe(replayTicks(golden.replay));
+    // The WASM build agrees with the native one on every state field, bit for bit, along the whole run.
+    expect(trace.size).toBeGreaterThan(2);
+    expect(seen, `${id}: the WASM state differs from tests/replays/${id}.trace (written by the native build)`).toEqual(trace);
   });
 
   it('plays the same on a Game that has played another level first', () => {

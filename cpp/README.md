@@ -20,7 +20,7 @@ Run as `em++ @cpp/emscripten-common.response @cpp/emscripten-<variant>.response`
 
 **emsdk 6.0.13** (`em++ --version`), in two places that must change together: `version:` of `mymindstorm/setup-emsdk` in `.github/workflows/ci.yml`, and this line. Checked with this version: release and debug builds link clean under `-Werror`, `npm run test:sim` passes, and a scripted trace (walk, jump with cut, ground pound, switch to Volts, hover; 584 ticks, player and camera positions compared as float bits) is bit-identical between the native `Simulation` and the wasm `Game`, for both the release (`-O3 -flto`) and debug builds.
 
-A compiler bump can change wasm float codegen even when the C++ is unchanged. When bumping: rebuild, run `npm run test:sim`, and replay one native walk/jump trace against the wasm module once. `tests/native` (`-ffp-contract=off`) is the determinism gate either way.
+A compiler bump can change wasm float codegen even when the C++ is unchanged. CI checks it on every build: the golden state-hash traces (`tests/replays/<id>.trace`, `stateHash` every 60 ticks along each golden replay, written by the native build) must be reproduced by the WASM `Game` in `tests/unit/goldenReplays.test.ts`, which covers every state field, not one hand-run trace. When bumping: rebuild, run `npm run test:sim` and `npm test`. `tests/native` (`-ffp-contract=off`) is the determinism gate either way.
 
 ## Memory contract
 
