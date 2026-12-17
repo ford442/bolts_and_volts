@@ -1,0 +1,23 @@
+# demo-decor: Simulation::stateHash() (FNV-1a 64 of the SimState body) after the load (tick 0), every 60th tick and the last
+# tick of the golden replay. Written by npm run record:replays; the native and the WASM build must reproduce it.
+0 059a0fc1c7ee6cf8
+60 56bde93027b5548f
+120 c64449bf8774f818
+180 0f204760a647fa5f
+240 230425933c8637f5
+300 bd821ac7b1efb063
+360 5a17c372edd871ce
+420 3481d47ddf5a6f53
+480 96cc4007f7b52abe
+540 a6bd4db204b0484e
+600 cc5573a159580058
+660 e3ecc524c8c03c6f
+720 a9069c10524321f2
+780 20232a176cddd72c
+840 99d0a01667b42828
+900 9cf513d275a0513f
+960 0288263b88e5ba97
+1020 56cf06f78d7bf394
+1080 d8ef68060470872c
+1140 75adeec3dca66636
+1177 2edf4e3c36c0d8d6

@@ -8,3 +8,4 @@ cpp/src/sim/Triggers.cpp
 cpp/src/sim/Courier.cpp
 cpp/src/sim/Cats.cpp
 cpp/src/sim/PlatformGrid.cpp
+cpp/src/sim/SimState.cpp

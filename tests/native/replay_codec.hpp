@@ -253,12 +253,9 @@ struct PlayResult {
     std::string reason;
 };
 
-// Start `sim` on `spec` the way Game starts a run (Game::loadLevel: sim.loadLevel, drop events, resyncInput; then
-// Game::restoreCheckpoint) and play the replay's keys until a goal is reached or the keys run out. `onTick` (optional)
-// runs after each tick with the 1-based tick number.
-template <typename OnTick>
-PlayResult play(Simulation& sim, const LevelSpec& spec, const Replay& replay, OnTick onTick) {
-    PlayResult out;
+// Start `sim` on `spec` the way Game starts a run: Game::loadLevel (sim.loadLevel, drop events, resyncInput), then
+// Game::restoreCheckpoint when the replay starts at one. False (with `reason`) when the level has no such checkpoint.
+inline bool start(Simulation& sim, const LevelSpec& spec, const Replay& replay, std::string& reason) {
     std::vector<SimEvent> events;
     sim.loadLevel(spec);
     sim.drainEvents(events);
@@ -267,10 +264,20 @@ PlayResult play(Simulation& sim, const LevelSpec& spec, const Replay& replay, On
         const bool restored = sim.restoreCheckpoint(replay.checkpoint);
         sim.drainEvents(events);
         if (!restored) {
-            out.reason = "the level has no such checkpoint";
-            return out;
+            reason = "the level has no such checkpoint";
+            return false;
         }
     }
+    return true;
+}
+
+// start(), then play the replay's keys until a goal is reached or the keys run out. `onTick` (optional) runs after each
+// tick with the 1-based tick number.
+template <typename OnTick>
+PlayResult play(Simulation& sim, const LevelSpec& spec, const Replay& replay, OnTick onTick) {
+    PlayResult out;
+    std::vector<SimEvent> events;
+    if (!start(sim, spec, replay, out.reason)) return out;
     for (const Run& run : replay.runs) {
         const InputState input = inputOf(run.bits);
         for (int i = 0; i < run.length; ++i) {

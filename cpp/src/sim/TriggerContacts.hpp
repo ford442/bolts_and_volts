@@ -22,6 +22,10 @@ public:
     // Record the overlap without it counting as an entry (after a teleport onto the respawn point).
     void sync(std::size_t index, bool inside) { inside_[index] = inside; }
 
+    // The flags themselves, for SimState (StateFields.hpp).
+    std::vector<bool>& inside() { return inside_; }
+    const std::vector<bool>& inside() const { return inside_; }
+
 private:
     std::vector<bool> inside_;
 };
