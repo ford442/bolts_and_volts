@@ -5,11 +5,19 @@ if command -v emcc >/dev/null 2>&1; then
   exec "$@"
 fi
 
-EMSDK_DIR="${EMSDK_PATH:-/root/emsdk}"
+# Where the Emscripten SDK is: $EMSDK (what emsdk_env.sh itself sets), $EMSDK_PATH (this repo's older name), then the
+# usual install folders. The first one holding emsdk_env.sh wins.
+EMSDK_DIR=
+for candidate in "${EMSDK:-}" "${EMSDK_PATH:-}" "${HOME:-/nonexistent}/emsdk" /root/emsdk; do
+  if [ -n "$candidate" ] && [ -f "$candidate/emsdk_env.sh" ]; then
+    EMSDK_DIR=$candidate
+    break
+  fi
+done
 
-if [ ! -f "$EMSDK_DIR/emsdk_env.sh" ]; then
-  echo "Unable to find emsdk_env.sh in $EMSDK_DIR" >&2
-  echo "Set EMSDK_PATH to the Emscripten SDK directory." >&2
+if [ -z "$EMSDK_DIR" ]; then
+  echo "Unable to find emsdk_env.sh: emcc is not on PATH and none of \$EMSDK, \$EMSDK_PATH, ~/emsdk, /root/emsdk holds it." >&2
+  echo "Install emsdk (see cpp/README.md, 'Toolchain pin') or set EMSDK_PATH to the Emscripten SDK directory." >&2
   exit 1
 fi
 

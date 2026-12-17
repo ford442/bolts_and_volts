@@ -18,8 +18,14 @@
     "gen:level-schema": "vite-node scripts/gen-level-schema.ts",
     "gen:replay-levels": "vite-node scripts/gen-replay-levels.ts",
     "record:replays": "sh ./scripts/record-replays.sh",
-    "test:all": "npm run check:assets && npm run test:sim && npm run test && npm run test:e2e",
-    "preview": "vite preview"
+    "test:all": "npm run check:assets && npm run check:sources && npm run test:sim && npm run test && npm run test:e2e",
+    "preview": "vite preview",
+    "test:e2e:real": "playwright test -c playwright.real.config.ts",
+    "dev:wasm": "node scripts/dev-wasm.mjs",
+    "typecheck": "tsc -b",
+    "check:bundle": "node scripts/check-bundle-budget.mjs",
+    "check:sources": "node scripts/check-cpp-sources.mjs",
+    "gen:compile-commands": "node scripts/gen-compile-commands.mjs"
   },
   "dependencies": {
     "react": "^19.1.0",
@@ -43,5 +49,8 @@
     "vite": "^7.0.4",
     "vite-plugin-pwa": "^2.0.0",
     "vitest": "^3.2.4"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

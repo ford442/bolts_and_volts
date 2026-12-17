@@ -3,6 +3,7 @@ import { AudioManager } from '../audio/AudioManager';
 import { createAbilityHudWriter } from '../game/abilityHud';
 import { Actions } from '../game/actions';
 import { loadBindings, saveBindings, type Bindings } from '../game/bindings';
+import { E2eControl, e2eRequested } from '../game/e2eHook';
 import { EDITOR_LEVEL_ID, type EditorHost, type EditorListener, type EditorMode } from '../game/editorHost';
 import { GamepadInput } from '../game/gamepad';
 import { Ghost } from '../game/ghost';
@@ -396,6 +397,9 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
     let pendingSize: CanvasSize | null = null;
     const stopObservingSize = observeCanvasSize(canvas, (size) => { pendingSize = size; });
 
+    // `?e2e` only: the real-WASM test lane's seam (src/game/e2eHook.ts). Frozen until a test plays something.
+    const e2e = e2eRequested(window.location.search) ? new E2eControl() : null;
+
     const run = async () => {
       // Sounds load beside everything else instead of ahead of it: a slow or missing one never delays the first
       // frame, and `loadSfxBank` never rejects. Names that failed are shown (and stay silent in play).
@@ -418,6 +422,7 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
       const ghost = new Ghost(wasmModule);
       ghostRef = ghost;
       liveGame.setLevelCompleteCallback((results) => {
+        e2e?.onComplete(results);
         const levelId = l.simLevelId;
         const run: MissionResult = { ...results };
         if (l.mode === 'playtest') {
@@ -602,9 +607,9 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
         module: wasmModule,
         game: liveGame,
         renderer: liveRenderer,
-        input: actions,
+        input: e2e ? e2e.wrap(actions) : actions,
         assets,
-        paused: () => l.pause.isPaused() || l.mode === 'edit' || l.playtestDone,
+        paused: () => l.pause.isPaused() || l.mode === 'edit' || l.playtestDone || (e2e?.frozen ?? false),
         beforeFrame: applyPendingSize,
         pollInputs: () => gamepad.poll(),
         beforeTick: (bits) => l.recorder.push(bits),
@@ -653,6 +658,26 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
           },
         });
       }
+      if (e2e) {
+        window.__bv = {
+          ready: true,
+          levels: () => l.levels.map((level) => level.id),
+          ticks: () => e2e.tickCount,
+          load: async (levelId) => {
+            e2e.frozen = true;
+            const loaded = await load(levelId, { restart: true });
+            setPhase(l.pause.resume());
+            return loaded;
+          },
+          freeze: (on) => { e2e.frozen = on; },
+          play: async (levelId, code) => {
+            e2e.frozen = true;
+            if (!(await load(levelId, { restart: true }))) return { completed: false, ticks: 0, reason: `Level ${levelId} did not load.` };
+            setPhase(l.pause.resume());
+            return e2e.start(code);
+          },
+        };
+      }
       setBoot({ phase: 'ready' });
     };
 
@@ -664,6 +689,7 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
     return () => {
       disposed = true;
       stopObservingSize();
+      if (e2e) delete window.__bv;
       stopLoop?.();
       renderer?.dispose();
       stopShellActions();

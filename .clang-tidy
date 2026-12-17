@@ -1,0 +1,10 @@
+# Advisory (the CI step is non-blocking): bugs and obvious performance costs only. Style is .clang-format's job.
+Checks: >
+  -*,
+  bugprone-*,
+  performance-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-narrowing-conversions,
+  -performance-avoid-endl
+HeaderFilterRegex: 'cpp/src/.*'
+WarningsAsErrors: ''

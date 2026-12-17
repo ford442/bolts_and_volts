@@ -3,11 +3,13 @@
 deploy.py — bolts_and_volts
 
 Deployment goes through storage.noahcohn.com (Contabo VPS).
-No SFTP passwords are stored in this repo.
+No credentials are stored in this repo: the deploy token is read from the DEPLOY_TOKEN
+environment variable only, and the script refuses to run without it.
 
 Usage:
-  1. Build the project:  npm run build
-  2. python deploy.py
+  - CI (normal path): the "Deploy" workflow (.github/workflows/deploy.yml) builds dist/ and runs
+    this with DEPLOY_TOKEN from the repository's Actions secrets.
+  - By hand:  npm run build && DEPLOY_TOKEN=... python deploy.py
 
 Requirements:
   pip install requests
@@ -32,10 +34,8 @@ CONTABO_BASE_URL: str = "https://storage.noahcohn.com"
 # Remote folder -> test.1ink.us/bolts-&-volts
 DEPLOY_FOLDER: str = "bolts-&-volts"
 
-DEPLOY_TOKEN: Optional[str] = os.getenv(
-    "DEPLOY_TOKEN",
-    "6de44dca5425348f2e2ef9456fc820bfe56a5ace68bddeb6da4a1c2a9d9cadc0",
-)
+# No fallback value on purpose: a token in the source is a leaked token.
+DEPLOY_TOKEN: Optional[str] = os.getenv("DEPLOY_TOKEN") or None
 # ============================================================
 
 
@@ -133,6 +133,10 @@ def deploy_bundle(build_path: Path) -> bool:
 
 def main():
     print(f"\n=== Deploying '{PROJECT_NAME}' via Contabo -> test.1ink.us/bolts-&-volts ===\n")
+
+    if not DEPLOY_TOKEN:
+        print("ERROR: DEPLOY_TOKEN is not set. Export it (CI reads it from Actions secrets) and run again.")
+        sys.exit(2)
 
     build_path = Path(BUILD_DIR)
     if not build_path.exists() or not build_path.is_dir():

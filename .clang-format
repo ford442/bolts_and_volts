@@ -1,0 +1,21 @@
+# Matches the existing C++ in cpp/src and tests/native: 4-space indent, attached braces, 120 columns, two spaces before a
+# trailing comment. Nothing is reformatted wholesale; run `clang-format -i` on the files you touch.
+BasedOnStyle: LLVM
+Language: Cpp
+Standard: c++17
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+ColumnLimit: 120
+AccessModifierOffset: -4
+BreakBeforeBraces: Attach
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLoopsOnASingleLine: true
+AlignAfterOpenBracket: Align
+SpacesBeforeTrailingComments: 2
+PointerAlignment: Left
+IndentCaseLabels: true
+NamespaceIndentation: None
+SortIncludes: Never
+ReflowComments: false
