@@ -49,7 +49,7 @@ jobs:
           grep -v '^\s*#' cpp/sim-sources.txt | grep -v '^\s*$' \
             | xargs clang-tidy --quiet -- -std=c++17 -Icpp/src
 
-      - uses: mymindstorm/setup-emsdk@v14
+      - uses: mymindstorm/setup-emsdk@v16
         with:
           version: 6.0.13
           actions-cache-folder: emsdk-cache
