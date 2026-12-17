@@ -116,7 +116,9 @@ native tests, since the e2e suite stubs WASM.
   states to sprite rows; coordinate art, animation
   map and C++ state changes. Missing fall/pound/hover rows fall back to jump.
 - `AudioManager` owns Web Audio playback; C++ events request named SFX through
-  `setSoundCallback`. Register callbacks before gameplay and avoid throwing
+  `setSoundCallback`, and `public/audio/sfx.json` says which file, gain, pitch
+  jitter and voice limit each name gets (a unit test keeps it in step with
+  `Game.cpp`). Register callbacks before gameplay and avoid throwing
   from them. Music is managed on the TypeScript side and audio is unlocked by
   user interaction.
 - Levels are content in `public/levels/` and the manifest, not hardcoded

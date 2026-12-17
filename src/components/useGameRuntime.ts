@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { AudioManager } from '../audio/AudioManager';
+import { loadSfxTable } from '../audio/sfxTable';
 import { createAbilityHudWriter } from '../game/abilityHud';
 import { Actions } from '../game/actions';
 import { loadBindings, saveBindings, type Bindings } from '../game/bindings';
@@ -56,14 +57,6 @@ import backgroundVertexSource from '../gl/shaders/background.vert.glsl?raw';
 
 const WAZZY_SPRITESHEET_URL = './wazzy_spritesheet.png';
 const PLATFORM_TEXTURE_URL = './platform.png';
-// Keys are the sound names the simulation emits (`Game::dispatchEvents` in cpp/src/Game.cpp); `playSfx` ignores unknown names.
-const SFX_URLS: Record<string, string> = {
-  jump: './jump.mp3',
-  land: './land.mp3',
-  ground_pound: './ground_pound.mp3',
-  hover: './hover.mp3',
-  switch: './switch.mp3',
-};
 export const INITIAL_VOLUME = 0.5;
 
 /** What the page is waiting on before the first frame: the WASM module, the textures and the first level. */
@@ -403,9 +396,11 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
     const run = async () => {
       // Sounds load beside everything else instead of ahead of it: a slow or missing one never delays the first
       // frame, and `loadSfxBank` never rejects. Names that failed are shown (and stay silent in play).
-      void audio.loadSfxBank(SFX_URLS).then(({ failed }) => {
-        if (!disposed) setAudioStatus({ pending: false, failed });
-      });
+      void loadSfxTable(assetUrl('audio/sfx.json'), assetUrl('audio/'))
+        .then(async ({ table, failed: dropped }) => {
+          const { failed } = await audio.loadSfxBank(table.sounds);
+          if (!disposed) setAudioStatus({ pending: false, failed: [...dropped, ...failed] });
+        });
 
       const wasmModule = await loadWasmModule();
       if (disposed) return;
