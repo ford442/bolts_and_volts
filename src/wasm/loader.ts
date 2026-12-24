@@ -15,11 +15,13 @@ export interface Platform { position: Vec2; size: Vec2; }
  * The embind `Game`. `captureFrame()` packs this frame's render state and returns its length in floats; `framePtr()` is
  * its byte address in the heap, valid until the next `captureFrame`. `restoreCheckpoint(index)` re-applies a saved
  * checkpoint after `loadLevel` (false, and nothing changes, when the level has no such checkpoint). `loadLevel` takes
- * the normalized level (`normalizeLevelData`), which C++ reads without checking types again.
+ * the normalized level (`normalizeLevelData`), which C++ reads without checking types again. `saveState` / `statePtr`,
+ * `stateBuffer` / `loadState` and `stateHash` save, restore and hash the simulation's state: use them through
+ * src/game/simState.ts.
  */
 export type Game = Omit<GeneratedGame, 'loadLevel'> & { loadLevel(level: CoreLevel): void };
 
-/** `HEAPF32` is replaced by Emscripten when memory grows: read it fresh every frame, never cache it. */
+/** `HEAPF32` and `HEAPU8` are replaced by Emscripten when memory grows: read them fresh every time, never cache them. */
 export type GameModule = Omit<MainModule, 'Game'> & { Game: { new(): Game } };
 
 /**

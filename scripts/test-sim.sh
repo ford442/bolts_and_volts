@@ -31,7 +31,8 @@ SIM_SOURCES=$(grep -v '^[[:space:]]*#' cpp/sim-sources.txt | grep -v '^[[:space:
 # shellcheck disable=SC2086
 "$CXX" -std=c++17 -O1 -g -Wall -Wextra -Werror -ffp-contract=off ${CXXFLAGS:-} \
   -Icpp/src -Itests/native -Itests/native/third_party \
-  tests/native/sim_tests.cpp tests/native/verbs_tests.cpp tests/native/replay_tests.cpp $SIM_SOURCES \
+  tests/native/sim_tests.cpp tests/native/verbs_tests.cpp tests/native/replay_tests.cpp tests/native/state_tests.cpp \
+  $SIM_SOURCES \
   -o "$OUT_DIR/sim_tests"
 
 exec "$OUT_DIR/sim_tests" "$@"

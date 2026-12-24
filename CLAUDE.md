@@ -30,9 +30,10 @@ npm run test:sim          # native C++ sim tests (host g++/clang++, no emsdk, no
 npm run test:e2e          # Playwright, stubbed WASM (fast lane)
 npm run test:e2e:real     # Playwright, real WASM from `vite preview` (needs npm run build first); screenshot baselines in tests/e2e-real
 npm run check:assets      # public/ size budget;  npm run check:bundle: dist/ JS+WASM budget (after build)
+npm run check:docs        # relative links in *.md
 npm run check:sources     # the two C++ source lists agree (cpp/sim-sources.txt vs the response file)
 npm run gen:compile-commands  # compile_commands.json for clangd (emscripten headers included; git-ignored)
-npm run gen:replay-levels / record:replays   # after a level change / an intended sim change (see tests/replays/README.md)
+npm run gen:replay-levels / record:replays   # after a level change / an intended sim or state-layout change (tests/replays/README.md)
 ```
 
 Any command that compiles WASM needs `em++` (emsdk 6.0.13): on `PATH`, or found by `scripts/with-emsdk.sh` via `$EMSDK`,
@@ -61,6 +62,10 @@ C++ sim (cpp/src/sim) → Game.cpp (embind) → src/wasm/main.js + main.wasm (+ 
 
 **Seams kept by hand (and what checks them)**
 - A new sim `.cpp` goes in `cpp/sim-sources.txt` **and** `cpp/emscripten-common.response` (`npm run check:sources` fails otherwise).
+- Every data member of `Simulation`, and every field of the structs it keeps, is classified in `cpp/src/sim/StateFields.hpp`
+  (state / index / fixed / derived / scratch): saved states (`SimState`) capture, restore and hash from that one list, and
+  `tests/native/state_tests.cpp` fails on a member nobody classified. A change to the state part bumps `SIM_STATE_FORMAT`
+  and needs `npm run record:replays` (the golden `.trace` files; the `.replay` files must not change).
 - `tests/native/level_reader.hpp` mirrors the level reader in `Game.cpp`: change one, change the other (the real-WASM run of
   `tests/unit/goldenReplays.test.ts` shows whether they agree).
 - `FrameLayout.hpp` (C++) and `src/game/frameLayout.ts` are generated from `scripts/gen-frame-layout.mjs`: edit the spec, run it
@@ -80,10 +85,10 @@ C++ sim (cpp/src/sim) → Game.cpp (embind) → src/wasm/main.js + main.wasm (+ 
 
 ## Tests, in the order CI runs them
 
-Asset budget → source lists → native sim (plain, then ASan/UBSan) → clang-tidy (advisory) → release WASM → `main.d.ts` committed
+Asset budget → doc links → source lists → native sim (plain, then ASan/UBSan) → release WASM → `main.d.ts` committed
 → lint → typecheck → unit → stubbed e2e → production bundle → bundle budget → **real-WASM e2e** (`tests/e2e-real`: boots the
 built module with no console errors, loads every manifest level, plays every golden replay through the real loop and requires
-the recorded counts, a context loss/restore round trip, tick-0 screenshots per level on SwiftShader). That lane drives the app
+the recorded counts, a context loss/restore round trip, tick-0 screenshots per level on SwiftShader) → clang-tidy (advisory). The real-WASM lane drives the app
 through `?e2e` (`src/game/e2eHook.ts`, `window.__bv`, starts frozen); update baselines on Linux with
 `npm run test:e2e:real -- --update-snapshots` after an intended visual change.
 

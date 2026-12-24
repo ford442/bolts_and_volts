@@ -40,5 +40,10 @@ EMSCRIPTEN_BINDINGS(WASM_Venture) {
         .function("setCheckpointCallback", &Game::setCheckpointCallback)
         .function("restoreCheckpoint", &Game::restoreCheckpoint)
         .function("setDialogueCallback", &Game::setDialogueCallback)
-        .function("getResults", &Game::getResults);
+        .function("getResults", &Game::getResults)
+        .function("saveState", &Game::saveState)
+        .function("statePtr", &Game::statePtr)
+        .function("stateBuffer", &Game::stateBuffer)
+        .function("loadState", &Game::loadState)
+        .function("stateHash", &Game::stateHash);
 }

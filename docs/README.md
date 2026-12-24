@@ -4,7 +4,7 @@ This project keeps contributor and AI guidance in `docs/` for fast discovery.
 
 ## Layout
 
-- `docs/ai/` — AI assistant guides and cross-agent references
+- `docs/ai/` — index of the AI assistant guides
 - `docs/plans/` — roadmap and execution plans
 - `docs/architecture/` — architecture snapshots and system notes
 
