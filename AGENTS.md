@@ -30,6 +30,7 @@ npm run lint                # zero warnings
 npm run test                # Vitest
 npm run test:sim            # native C++ simulation; host compiler only
 npm run check:assets        # size budget for public/ (scripts/check-asset-budget.mjs)
+npm run check:docs          # relative links in *.md (scripts/check-doc-links.mjs)
 npm run test:e2e            # Playwright; requires generated WASM glue
 npm run test:all            # native, unit and e2e; same glue prerequisite
 npm run preview
@@ -129,8 +130,8 @@ native tests, since the e2e suite stubs WASM.
 ## Conventions and workflows
 
 - TypeScript is strict; use ES modules and `?raw` for GLSL. Components are
-  functional React components. Styling uses component style objects and global
-  theme variables in `src/index.css`.
+  functional React components. Styling lives in CSS files next to the components,
+  with global theme variables in `src/index.css`.
 - Keep gameplay rules in the simulation, bridge code in `Game`, and rendering
   in TypeScript. When extending the level schema, update the normalizer,
   validator, C++ parser where appropriate, tests and the schema reference.

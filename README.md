@@ -20,12 +20,15 @@ Both units are part of the **OLTS** program — a fleet of specialized robot cou
 
 ## Current Status
 
-Early development. The core 2D platformer foundation is in place and the goal right now is to make the game properly playable and testable.
+Playable. A route of levels from the first steps to a two-dog courier job, with a deterministic C++ simulation behind it:
 
-- C++ game logic compiled to WebAssembly
-- Custom WebGL2 rendering
-- Working player physics, collision, and jumping
-- React frontend with game loop
+- Both dogs, with their abilities, tag-team levels, hazards, doors, crates, space cats and collectibles
+- Pause, checkpoints, saved progress and mission results
+- In-app level editor (`?edit`) with share links
+- Replays with a ghost of your best run
+- Keyboard, gamepad and touch controls; installable and playable offline (PWA)
+
+Art for many of the newer entities is still placeholder quads.
 
 ## Tone & Vibe
 
@@ -114,7 +117,7 @@ CI (`.github/workflows/ci.yml`) runs the release WASM build, lint, `tsc -b`, uni
 
 ## Current Focus
 
-Making the base platformer level feel good and stable so we can start properly testing and building on top of it. Dual-character mechanics and mission structure will come after the foundation is solid.
+Game feel, level content and art. See the [roadmap](./docs/plans/PLAN.md).
 
 ## Story Direction (Early)
 
@@ -138,11 +141,3 @@ bolts_and_volts/
 ├── public/levels/     # JSON level data
 └── public/            # Static assets
 ```
-
-## Next Steps (Planned)
-
-- Improve core platforming feel and level design
-- Flesh out basic dual-dog switching / ability differences
-- Add simple mission structure and hazards
-- Expand the level manifest into mission-select and campaign chaining
-- Lean into the humorous tone with light dialogue and personality

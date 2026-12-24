@@ -27,6 +27,9 @@ jobs:
       - name: Asset size budget
         run: npm run check:assets
 
+      - name: Doc links
+        run: npm run check:docs
+
       # The WASM build's response file and the native tests (cpp/sim-sources.txt) must list the same C++ files.
       - name: C++ source lists agree
         run: npm run check:sources
