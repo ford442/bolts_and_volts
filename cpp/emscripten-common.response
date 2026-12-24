@@ -7,6 +7,7 @@ cpp/src/sim/Triggers.cpp
 cpp/src/sim/Courier.cpp
 cpp/src/sim/Cats.cpp
 cpp/src/sim/PlatformGrid.cpp
+cpp/src/sim/SimState.cpp
 -o src/wasm/main.js
 -std=c++17
 -Wall
@@ -23,4 +24,4 @@ cpp/src/sim/PlatformGrid.cpp
 -sSTACK_SIZE=65536
 -sALLOW_MEMORY_GROWTH=1
 -sDISABLE_EXCEPTION_CATCHING=1
--sEXPORTED_RUNTIME_METHODS=HEAPF32
+-sEXPORTED_RUNTIME_METHODS=HEAPF32,HEAPU8

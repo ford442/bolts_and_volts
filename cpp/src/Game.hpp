@@ -45,6 +45,20 @@ public:
     int captureFrame();
     uintptr_t framePtr() const;
 
+    // The simulation's dynamic state (cpp/src/sim/SimState.hpp; docs/architecture/replays.md, "State"). saveState()
+    // captures it into a buffer and returns its length in bytes; statePtr() is that buffer's address in the heap, valid
+    // until the next saveState(). To restore, stateBuffer(size) returns the address of a buffer of `size` bytes to write
+    // a saved state into (memory may grow in this call: read HEAPU8 after it), then loadState(address, size) restores
+    // it: true when it did, false (and nothing changed) for a state of another level, simulation version or format, or
+    // a damaged one. A restore drops undelivered events and the particles, as loadLevel does; the replay recorder is the
+    // shell's to invalidate (a restored run is no longer a pure input stream).
+    int saveState();
+    uintptr_t statePtr() const;
+    uintptr_t stateBuffer(int size);
+    bool loadState(uintptr_t address, int size);
+    // Simulation::stateHash() as 16 lowercase hex digits (no BigInt across the boundary).
+    std::string stateHash() const;
+
     // The character key (Bolts <-> Volts, or on a two-dog level control to the other dog) and the ability key are
     // fields of handleInput's InputState, so they are part of the tick like every other key. Character, ability state
     // and cooldown reach JS in the snapshot.
@@ -63,6 +77,8 @@ private:
     std::string levelName = "test-1";
     std::string levelDescription;
     std::vector<float> frameBuffer;
+    SimState savedState;                   // saveState's output
+    std::vector<std::uint8_t> stateInput;  // stateBuffer's
 };
 
 

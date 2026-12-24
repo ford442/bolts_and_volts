@@ -53,6 +53,9 @@ describe.skipIf(!wasmBuilt)('level solutions (real WASM)', () => {
       expect(bot.report.dialogue).toEqual([0, 1, 2]);
       expect(bot.report.checkpoints[0]).toBe(0);
       expect(bot.report.sounds).toContain('ground_pound');
+      // The world verbs sound too (names in public/audio/sfx.json).
+      expect(bot.report.sounds).toEqual(expect.arrayContaining(['plate', 'door_open', 'cat_stun']));
+      expect(bot.report.sounds.filter((s) => s === 'collect')).toHaveLength(3);
     });
 
     it('the cracked floor holds under a plain landing and under Volts', () => {

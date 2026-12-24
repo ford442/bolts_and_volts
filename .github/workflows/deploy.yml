@@ -18,7 +18,8 @@ permissions:
 
 jobs:
   deploy:
-    runs-on: ubuntu-latest
+    # Pinned: the locked Playwright cannot install its browser on ubuntu-latest (26.04). Move both together.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: production
     steps:
@@ -39,6 +40,14 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      # A tag or a manual run can point at a commit CI never passed: check it here, before anything is uploaded.
+      - name: Checks
+        run: |
+          npm run lint
+          npm run typecheck
+          npm test
+          npm run test:sim
 
       - name: Budgets
         run: |

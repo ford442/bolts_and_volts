@@ -1,6 +1,7 @@
 // TypeScript bindings for emscripten-generated code.  Automatically generated at compile time.
 declare namespace RuntimeExports {
     let HEAPF32: Float32Array;
+    let HEAPU8: Uint8Array;
 }
 interface WasmModule {
 }
@@ -24,10 +25,15 @@ export interface Game extends ClassHandle {
   getResults(): MissionResults;
   captureFrame(): number;
   restoreCheckpoint(_0: number): boolean;
+  saveState(): number;
   framePtr(): number;
+  statePtr(): number;
+  stateBuffer(_0: number): number;
+  loadState(_0: number, _1: number): boolean;
   update(_0: number): void;
   getLevelName(): string;
   getLevelDescription(): string;
+  stateHash(): string;
 }
 
 export type InputState = {

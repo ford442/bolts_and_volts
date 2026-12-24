@@ -42,6 +42,7 @@ float cooldownFor(CharacterType character) {
 } // namespace
 
 void Simulation::loadLevel(const LevelSpec& level) {
+    levelFingerprint_ = fingerprintLevel(level);
     platforms_ = level.platforms;
     levelPlatformCount_ = platforms_.size();
     buildMovers();
@@ -102,7 +103,8 @@ void Simulation::loadLevel(const LevelSpec& level) {
     // Bolts, whoever was driven before: a run (and so a replay, tests/native/replay_tests.cpp) must not depend on what
     // was played earlier. Two: Bolts at the spawn, Volts at the partner spawn, keys on Bolts.
     Dog dog = std::move(dogs_[active_]);
-    dogs_.assign(1, std::move(dog));
+    dogs_.clear();
+    dogs_.push_back(std::move(dog));
     active_ = 0;
     dogs_[0].character = CharacterType::Bolts;
     if (level.partner) {

@@ -45,9 +45,14 @@ export default defineConfig({
       },
     }),
   ],
+  // The app has one page. Without this the dev server's dependency scan also crawls the HTML files of an emsdk unpacked
+  // inside the checkout (emsdk-cache/ in CI) and gives up on them.
+  optimizeDeps: {
+    entries: ['index.html'],
+  },
   server: {
     watch: {
-      ignored: ['**/_codeql_detected_source_root/**', '**/.emscripten_cache/**'],
+      ignored: ['**/_codeql_detected_source_root/**', '**/.emscripten_cache/**', '**/emsdk-cache/**'],
     },
   },
 });

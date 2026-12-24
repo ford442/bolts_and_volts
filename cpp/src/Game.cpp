@@ -278,18 +278,18 @@ void Game::dispatchEvents() {
             case SimEventType::DialogueTriggered:
                 if (!dialogueCallback.isNull()) dialogueCallback(event.index);
                 break;
-            case SimEventType::PoundImpact:
+            case SimEventType::Respawned: playSound("respawn"); break;
+            case SimEventType::PayloadPickedUp: playSound("payload_pickup"); break;
+            case SimEventType::TerminalUsed: playSound("terminal"); break;
+            case SimEventType::PlatePressed: playSound("plate"); break;
+            case SimEventType::DoorOpened: playSound("door_open"); break;
+            case SimEventType::DoorClosed: playSound("door_close"); break;
+            case SimEventType::CatNoticed: playSound("cat_notice"); break;
+            case SimEventType::CatStunned: playSound("cat_stun"); break;
+            case SimEventType::Collected: playSound("collect"); break;
+            case SimEventType::PoundImpact:  // the same tick as Landed, which already sounds
             case SimEventType::HoverTick:
             case SimEventType::Running:
-            case SimEventType::Respawned:
-            case SimEventType::PayloadPickedUp:
-            case SimEventType::TerminalUsed:
-            case SimEventType::PlatePressed:
-            case SimEventType::DoorOpened:
-            case SimEventType::DoorClosed:
-            case SimEventType::CatNoticed:
-            case SimEventType::CatStunned:
-            case SimEventType::Collected:
                 break;
         }
     }
@@ -432,4 +432,36 @@ int Game::captureFrame() {
 
 uintptr_t Game::framePtr() const {
     return reinterpret_cast<uintptr_t>(frameBuffer.data());
+}
+
+int Game::saveState() {
+    sim.captureState(savedState);
+    return static_cast<int>(savedState.bytes.size());
+}
+
+uintptr_t Game::statePtr() const {
+    return reinterpret_cast<uintptr_t>(savedState.bytes.data());
+}
+
+uintptr_t Game::stateBuffer(int size) {
+    stateInput.resize(static_cast<std::size_t>(std::max(size, 0)));
+    return reinterpret_cast<uintptr_t>(stateInput.data());
+}
+
+bool Game::loadState(uintptr_t address, int size) {
+    if (size < 0) return false;
+    if (sim.restoreState(reinterpret_cast<const std::uint8_t*>(address), static_cast<std::size_t>(size)) != StateLoad::Ok) return false;
+    // Nothing from the timeline that was left: its undelivered events and its particles.
+    sim.drainEvents(pendingEvents);
+    pendingEvents.clear();
+    particleSystem.clear();
+    return true;
+}
+
+std::string Game::stateHash() const {
+    static const char* const HEX = "0123456789abcdef";
+    const std::uint64_t hash = sim.stateHash();
+    std::string out(16, '0');
+    for (int i = 0; i < 16; ++i) out[static_cast<std::size_t>(15 - i)] = HEX[(hash >> (4 * i)) & 15u];
+    return out;
 }
