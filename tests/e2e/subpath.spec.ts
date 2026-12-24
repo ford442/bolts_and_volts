@@ -5,7 +5,7 @@ import { routeWasmModule } from './wasmStub';
 // playwright.config.ts starts a second dev server with `--base /bolts/`, the way a deployment under a subfolder
 // serves the app. Only the WASM module is stubbed: the manifest, the level files and every texture come from that
 // server, so a request that ignores the base (`/levels/...`) fails here as it would in production.
-const ORIGIN = 'http://127.0.0.1:43188';
+const ORIGIN = 'http://127.0.0.1:24188';
 const BASE = '/bolts/';
 
 test('manifest and level files are fetched from under the base path', async ({ page }) => {
