@@ -10,7 +10,8 @@ import { defineConfig } from '@playwright/test';
  * differences), a fixed 1280x720 viewport and a device scale factor of 1. Update them, on Linux, with
  * `npm run test:e2e:real -- --update-snapshots`.
  */
-const PORT = 43190;
+// Below the Linux ephemeral range (32768 up), so a client socket cannot be holding it when the server starts.
+const PORT = 24190;
 
 export default defineConfig({
   testDir: './tests/e2e-real',
