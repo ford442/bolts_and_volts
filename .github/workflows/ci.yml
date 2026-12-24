@@ -12,7 +12,8 @@ concurrency:
 
 jobs:
   build-and-test:
-    runs-on: ubuntu-latest
+    # Pinned: the locked Playwright cannot install its browser on ubuntu-latest (26.04). Move both together.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -25,6 +26,9 @@ jobs:
       # Size budget for public/ (scripts/check-asset-budget.mjs): cheap, and the first thing a stray 8 MB texture trips.
       - name: Asset size budget
         run: npm run check:assets
+
+      - name: Doc links
+        run: npm run check:docs
 
       # The WASM build's response file and the native tests (cpp/sim-sources.txt) must list the same C++ files.
       - name: C++ source lists agree
@@ -41,53 +45,65 @@ jobs:
 
       # emsdk pin: keep equal to the version in cpp/README.md ("Toolchain pin"). Bump both together, then replay a
       # native trace against the wasm build (see there): a compiler bump can change wasm float codegen.
-      # Advisory (never fails the build): bugprone and performance checks from .clang-tidy over the simulation.
-      - name: clang-tidy (non-blocking)
-        continue-on-error: true
-        run: |
-          command -v clang-tidy >/dev/null || sudo apt-get install -y --no-install-recommends clang-tidy
-          grep -v '^\s*#' cpp/sim-sources.txt | grep -v '^\s*$' \
-            | xargs clang-tidy --quiet -- -std=c++17 -Icpp/src
-
       - uses: mymindstorm/setup-emsdk@v14
         with:
           version: 6.0.13
           actions-cache-folder: emsdk-cache
 
       - run: npm ci
+        id: install
 
       - name: Build WASM (release flags)
+        id: wasm
         run: npm run build:wasm
 
       # The release build's --emit-tsd regenerates src/wasm/main.d.ts from the embind block; the committed copy must match.
       - name: Generated WASM types are committed
         run: git diff --exit-code -- src/wasm/main.d.ts
 
+      # From here on a failed check does not skip the others: each step needs only what it actually uses.
       - name: Lint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run lint
 
       - name: Typecheck
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run typecheck
 
       - name: Unit tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run test
 
       - name: Install Playwright browser
+        id: browser
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npx playwright install --with-deps chromium
 
       - name: E2E tests
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: npm run test:e2e
 
       # The production build, served by `vite preview`: the real WASM module, no stub (playwright.real.config.ts).
       # Fails when an embind export is renamed or FrameLayout drifts, while the stubbed lane above stays green.
       - name: Production bundle
+        id: bundle
+        if: ${{ !cancelled() && steps.wasm.outcome == 'success' }}
         run: npx vite build
 
       - name: Bundle size budget
+        if: ${{ !cancelled() && steps.bundle.outcome == 'success' }}
         run: npm run check:bundle
 
       - name: E2E tests (real WASM)
+        if: ${{ !cancelled() && steps.bundle.outcome == 'success' && steps.browser.outcome == 'success' }}
         run: npm run test:e2e:real
+
+      # Findings are advisory; the step fails only when clang-tidy could not analyse the files (scripts/run-clang-tidy.sh).
+      - name: clang-tidy (advisory)
+        if: ${{ !cancelled() }}
+        run: |
+          command -v clang-tidy >/dev/null || sudo apt-get install -y --no-install-recommends clang-tidy
+          sh ./scripts/run-clang-tidy.sh
 
       - name: Upload Playwright report
         if: failure()
