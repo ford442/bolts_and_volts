@@ -94,6 +94,12 @@ jobs:
         if: ${{ !cancelled() && steps.bundle.outcome == 'success' }}
         run: npm run check:bundle
 
+      - name: Who holds the preview port
+        if: ${{ !cancelled() }}
+        run: |
+          sudo ss -tanp | grep -E "4319[0-9]|4318[0-9]" || echo "no socket on 4318x-4319x"
+          cat /proc/sys/net/ipv4/ip_local_port_range
+
       - name: E2E tests (real WASM)
         if: ${{ !cancelled() && steps.bundle.outcome == 'success' && steps.browser.outcome == 'success' }}
         run: npm run test:e2e:real
