@@ -8,7 +8,6 @@
 
 using sim::CONTACT_EPSILON;
 using sim::FOOTING_TOLERANCE;
-using sim::MAX_VERTICAL_SUBSTEPS;
 using sim::isFinite;
 
 namespace {
@@ -59,7 +58,7 @@ int Simulation::carrySubsteps(const Vec2& move) const {
     const float steps = std::max(maxX > 0.0f ? std::abs(move.x) / maxX : 0.0f,
                                  maxY > 0.0f ? std::abs(move.y) / maxY : 0.0f);
     if (!(steps > 1.0f)) return 1;
-    return std::min(MAX_VERTICAL_SUBSTEPS, static_cast<int>(std::ceil(steps)));
+    return sim::cappedSubsteps(steps);
 }
 
 // Each mover advances along its patrol (turning at both ends) and slides there (slidePlatform).

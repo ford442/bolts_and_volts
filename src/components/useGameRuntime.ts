@@ -3,6 +3,58 @@ import type { Actions } from '../game/actions';
 import { browserPorts } from '../game/runtime/browserPorts';
 import { GameRuntime } from '../game/runtime/GameRuntime';
 import type { GameRuntimeControls, GameRuntimeState, RuntimeSurface } from '../game/runtime/types';
+import { useEffect, useRef, useState, type RefObject } from 'react';
+import { AudioManager } from '../audio/AudioManager';
+import { loadSfxTable } from '../audio/sfxTable';
+import { createAbilityHudWriter } from '../game/abilityHud';
+import { Actions } from '../game/actions';
+import { loadBindings, saveBindings, type Bindings } from '../game/bindings';
+import { E2eControl, e2eRequested } from '../game/e2eHook';
+import { EDITOR_LEVEL_ID, type EditorHost, type EditorListener, type EditorMode } from '../game/editorHost';
+import { GamepadInput } from '../game/gamepad';
+import { Ghost } from '../game/ghost';
+import { createLevelAssetLoader } from '../game/levelAssets';
+import { createLevelLoader, type LevelLoadOptions, type LevelMetadata } from '../game/levelLoader';
+import { KeyboardInput } from '../game/input';
+import { startGameLoop, type SceneAssets } from '../game/loop';
+import {
+  decodeReplay, encodeReplay, isFullRun, isReplayable, levelHash, ReplayRecorder, resolveReplay,
+} from '../game/replay';
+import { importReplay as importReplayCode, type ImportOutcome } from '../game/replayImport';
+import {
+  clearReplayStore, emptyReplayStore, ghostSource, loadReplayStore, migrateStoredReplays, saveReplayStore, withBestReplay, withGhostMode, withImportedReplay,
+  type GhostMode, type ReplayStore,
+} from '../game/replayStore';
+import {
+  browserStorage,
+  clearProgress,
+  completedCount,
+  createPauseControl,
+  emptyProgress,
+  loadProgress,
+  resolveNextLevel,
+  saveProgress,
+  startingLevel,
+  withCheckpoint,
+  withCompleted,
+  type LevelBest,
+  type MissionResult,
+  type Progress,
+  type SessionPhase,
+} from '../game/session';
+import { loadSimLevel } from '../game/simLevel';
+import type { FrameState } from '../game/snapshot';
+import { Renderer } from '../gl/renderer';
+import { emptyDecorLayers, type Scene } from '../gl/scene';
+import { assetUrl } from '../lib/assetUrl';
+import type { AuthoringOverlay } from '../lib/authoring';
+import { observeCanvasSize, type CanvasSize } from '../lib/canvasSize';
+import { formatCullStats } from '../lib/culling';
+import { DEFAULT_PLATFORMS, normalizeLevelData, type CoreLevel, type DialogueLine } from '../lib/levelData';
+import { readShareCode } from '../lib/editMode';
+import { DEFAULT_LEVELS, normalizeLevelManifest, resolveLevelEntry, type LevelManifestEntry } from '../lib/levelManifest';
+import type { LevelIssueSummary } from '../lib/levelValidator';
+import { loadWasmModule, type Game } from '../wasm/loader';
 
 export type { AudioStatus, BootState, CompletedReplay, CompletedRun, ShownDialogue } from '../game/runtime/types';
 
@@ -42,6 +94,362 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
       cullDebug: () => optionsRef.current.cullDebug(),
     });
   }, [runtime]);
+    // A hidden tab (another tab, a locked phone, a minimised app) pauses a game in progress, and a pad is let go of.
+    const onVisibility = () => {
+      if (!document.hidden) return;
+      controlsRef.current?.pauseIfPlaying();
+      gamepad.reset();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    // A share link pasted over the open game only changes the fragment, which reloads nothing: start over, as a fresh
+    // visit to the link would (an editor draft is autosaved).
+    let shareCodeShown = readShareCode(window.location.hash);
+    const onHashChange = () => {
+      const code = readShareCode(window.location.hash);
+      if (code && code !== shareCodeShown) window.location.reload();
+      shareCodeShown = code;
+    };
+    window.addEventListener('hashchange', onHashChange);
+
+    // The observer only records the latest size; the game loop applies it right before drawing. Resizing a
+    // canvas clears it, so doing that from the observer callback (after rAF) would present a blank frame.
+    let pendingSize: CanvasSize | null = null;
+    const stopObservingSize = observeCanvasSize(canvas, (size) => { pendingSize = size; });
+
+    // `?e2e` only: the real-WASM test lane's seam (src/game/e2eHook.ts). Frozen until a test plays something.
+    const e2e = e2eRequested(window.location.search) ? new E2eControl() : null;
+
+    const run = async () => {
+      // Sounds load beside everything else instead of ahead of it: a slow or missing one never delays the first
+      // frame, and `loadSfxBank` never rejects. Names that failed are shown (and stay silent in play).
+      void loadSfxTable(assetUrl('audio/sfx.json'), assetUrl('audio/'))
+        .then(async ({ table, failed: dropped }) => {
+          const { failed } = await audio.loadSfxBank(table.sounds);
+          if (!disposed) setAudioStatus({ pending: false, failed: [...dropped, ...failed] });
+        });
+
+      const wasmModule = await loadWasmModule();
+      if (disposed) return;
+      const liveGame = new wasmModule.Game();
+      game = liveGame;
+      liveGame.setSoundCallback((soundName: string) => audio.playSfx(soundName));
+      const storage = browserStorage();
+      l.progress = loadProgress(storage);
+      const remember = (progress: Progress) => {
+        l.progress = progress;
+        saveProgress(storage, progress);
+      };
+      // A second game for the ghost: raced from tick 0 of the same level, drawn pale beside the live dogs.
+      const ghost = new Ghost(wasmModule);
+      ghostRef = ghost;
+      liveGame.setLevelCompleteCallback((results) => {
+        e2e?.onComplete(results);
+        const levelId = l.simLevelId;
+        const run: MissionResult = { ...results };
+        if (l.mode === 'playtest') {
+          // The editor shows the result; the simulation waits where it finished.
+          l.playtestDone = true;
+          l.editorListener?.onPlaytestComplete(run);
+          return;
+        }
+        if (l.custom) {
+          // Not a manifest level: the results are shown, nothing is kept.
+          l.recorder.clear();
+          setCompletedRun({ run, best: run, previous: null, replay: null });
+          setDialogue(null);
+          setPhase(l.pause.complete());
+          return;
+        }
+        const previous = l.progress.bests[levelId] ?? null;
+        remember(withCompleted(l.progress, levelId, run));
+        // The run's keys, up to and including this tick: kept as the level's best when it started at the spawn and is
+        // faster than the stored one (the ghost of the next start), and offered as a code to copy either way.
+        const replay = l.recorder.toReplay();
+        l.recorder.clear();
+        let completedReplay: CompletedReplay | null = null;
+        if (replay) {
+          const code = encodeReplay(replay);
+          const offered = withBestReplay(l.replays, code, replay, run.ticks);
+          if (offered.improved) {
+            l.replays = offered.store;
+            saveReplayStore(storage, l.replays);
+            setReplays(l.replays);
+          }
+          completedReplay = { code, full: isFullRun(replay), newBest: offered.improved, ghostTicks: l.ghostTicks };
+        }
+        setCompletedRun({ run, best: l.progress.bests[levelId], previous, replay: completedReplay });
+        setDialogue(null);
+        setFinishedCount(completedCount(l.levels, l.progress));
+        const route = resolveNextLevel(l.levels, levelId);
+        if (route.kind === 'end' && route.reason === 'unknown-next') {
+          console.warn(`[manifest] level "${levelId}" has next "${l.levels.find((level) => level.id === levelId)?.next}", which is not in the manifest: the route ends there.`);
+        }
+        setPhase(l.pause.complete());
+      });
+      liveGame.setCheckpointCallback((index) => {
+        if (!l.custom) remember(withCheckpoint(l.progress, l.simLevelId, index));
+      });
+      // Fires once per box per load (the sim's rule); only this, never a frame, touches React state.
+      liveGame.setDialogueCallback((index) => {
+        const line = l.dialogueLines[index];
+        if (line) setDialogue({ ...line, key: ++l.dialogueKey });
+      });
+
+      // Handles webglcontextlost/restored itself: the loop below pauses on loss and resumes once textures are back.
+      const liveRenderer = new Renderer(canvas, vertexShaderSource, fragmentShaderSource, backgroundVertexSource, backgroundFragmentSource);
+      renderer = liveRenderer;
+      const applyPendingSize = () => {
+        if (!pendingSize) return;
+        liveRenderer.resize(pendingSize);
+        pendingSize = null;
+      };
+      applyPendingSize();
+      const [playerTexture, platformTexture] = await Promise.all([
+        liveRenderer.loadTexture(WAZZY_SPRITESHEET_URL),
+        // Tiled along each platform (REPEAT), see platformTiles in gl/sprites.ts.
+        liveRenderer.loadTexture(PLATFORM_TEXTURE_URL, { repeat: true }),
+        liveRenderer.loadEntityAtlas(),
+      ]);
+      // Geometry starts as the level a new Game holds (Game.cpp defaultLevel) and changes only with loadLevel.
+      const assets: SceneAssets = {
+        playerTexture,
+        platformTexture,
+        backgroundLayers: [],
+        decorLayers: emptyDecorLayers(),
+        // Own copies: the loop writes mover positions into these objects (the default level has none, but still).
+        platforms: DEFAULT_PLATFORMS.map((p) => ({ position: { ...p.position }, size: { ...p.size } })),
+        platformVisualFlags: [],
+        goals: [],
+        launchers: [],
+      };
+      const { loadBackgroundLayers, loadDecorLayers } = createLevelAssetLoader(liveRenderer, () => `[level ${l.currentLevelId}]`);
+      const { load, loadData } = createLevelLoader({
+        fetch: (url) => fetch(url),
+        loadLevel: (level) => loadSimLevel(wasmModule, liveGame, level),
+        game: liveGame,
+        levels: () => l.levels,
+        assets,
+        loadBackgroundLayers,
+        loadDecorLayers,
+        progress: () => l.progress,
+        saveProgress: remember,
+        playMusic: (url) => void audio.playMusic(url),
+        disposed: () => disposed,
+        onTarget: (levelId) => {
+          l.currentLevelId = levelId;
+          setCurrentLevelId(levelId);
+        },
+        onSimLevel: (levelId) => {
+          l.simLevelId = levelId;
+          setCompletedRun(null);
+        },
+        onSimLoaded: ({ levelId, level, checkpoint }) => {
+          // A press made before the load is not played into the new level (a key held through it stays held).
+          actions.discard();
+          l.playtestDone = false;
+          if (l.custom?.id === levelId) {
+            // Custom levels are neither recorded nor raced.
+            l.recorder.clear();
+            ghost.stop();
+            l.ghostTicks = null;
+            return;
+          }
+          const hash = isReplayable(level) ? levelHash(level) : null;
+          if (hash) l.recorder.begin({ levelId, levelHash: hash, checkpoint }); else l.recorder.clear();
+          // Race the stored replay the player chose, when it is of this very level and this version, and the run
+          // starts at the spawn (a ghost shares the live run's clock).
+          ghost.stop();
+          l.ghostTicks = null;
+          if (!hash) return;
+          const migrated = migrateStoredReplays(l.replays, levelId, level);
+          if (migrated !== l.replays) {
+            l.replays = migrated;
+            saveReplayStore(storage, l.replays);
+            setReplays(l.replays);
+          }
+          const source = checkpoint === null ? ghostSource(l.replays, levelId) : null;
+          const decoded = source ? decodeReplay(source.code) : null;
+          const resolved = decoded?.ok ? resolveReplay(decoded.replay, { levelId, level }) : null;
+          if (source && resolved?.ok && ghost.start(level, resolved.replay)) l.ghostTicks = source.ticks;
+        },
+        onDialogue: (lines) => {
+          l.dialogueLines = lines;
+          setDialogue(null);
+        },
+        onIssues: setIssues,
+        onMetadata: setMetadata,
+      });
+
+      const manifest = await loadManifest();
+      l.levels = manifest;
+      setLevels(manifest);
+      setFinishedCount(completedCount(l.levels, l.progress));
+      l.loadData = loadData;
+      // A shared level link (`#level=...`) plays that level; the editor (`?edit`) opens it itself.
+      const shareCode = optionsRef.current.editMode ? null : readShareCode(window.location.hash);
+      let sharedLoaded = false;
+      if (shareCode) {
+        const { decodeLevelShare } = await import('../lib/levelShare');
+        const shared = await decodeLevelShare(shareCode);
+        if (disposed) return;
+        if (shared.ok) {
+          const name = shared.level.name?.trim() || 'Shared level';
+          const custom: CustomLevel = { id: SHARED_LEVEL_ID, name, level: shared.level };
+          l.custom = custom;
+          setCustomLevel({ id: custom.id, name });
+          sharedLoaded = await loadData(shared.level, { id: custom.id, file: 'shared link', name });
+          if (shared.warnings.length > 0) setNotice(shared.warnings.join(' '));
+        } else {
+          setNotice(`Could not open the shared level: ${shared.error}`);
+        }
+      }
+      // Boot where the player left off: the first level not yet finished (the first entry when all are).
+      if (!sharedLoaded) {
+        l.custom = null;
+        setCustomLevel(null);
+        await load(startingLevel(l.levels, l.progress)?.id);
+      }
+      if (disposed) return;
+      // Import a pasted replay code: played in a scratch game, kept only if it finishes the level.
+      const loadCoreLevel = async (entry: LevelManifestEntry): Promise<CoreLevel | null> => {
+        try {
+          const response = await fetch(assetUrl(`levels/${entry.file}`));
+          return response.ok ? normalizeLevelData(await response.json()).coreLevel : null;
+        } catch {
+          return null;
+        }
+      };
+      l.importReplay = (text) => importReplayCode(text, {
+        levels: l.levels,
+        loadLevel: loadCoreLevel,
+        module: wasmModule,
+        createGame: () => new wasmModule.Game(),
+        release: (scratch) => (scratch as Game).delete(),
+      });
+      l.load = load;
+      l.game = liveGame;
+
+      // Ability overlay: markup is rendered once, the loop fills it in (no React state per frame).
+      const abilityHud = optionsRef.current.abilityHudRef.current;
+      const writeAbilityHud = abilityHud ? createAbilityHudWriter(abilityHud) : null;
+      stopLoop = startGameLoop({
+        module: wasmModule,
+        game: liveGame,
+        renderer: liveRenderer,
+        input: e2e ? e2e.wrap(actions) : actions,
+        assets,
+        paused: () => l.pause.isPaused() || l.mode === 'edit' || l.playtestDone || (e2e?.frozen ?? false),
+        beforeFrame: applyPendingSize,
+        pollInputs: () => gamepad.poll(),
+        beforeTick: (bits) => l.recorder.push(bits),
+        ghost,
+        overlay: (frame) => optionsRef.current.authoringOverlay(frame, canvas),
+        cullDebug: () => optionsRef.current.cullDebug(),
+        decorate: (scene, frame) => l.decorate?.(scene, frame),
+        afterDraw: (frame) => {
+          writeAbilityHud?.(frame);
+          const cullReadout = optionsRef.current.cullReadoutRef.current;
+          if (optionsRef.current.cullDebug() && cullReadout) {
+            const text = formatCullStats(liveRenderer.getCullStats());
+            if (cullReadout.textContent !== text) cullReadout.textContent = text;
+          }
+        },
+      });
+      if (optionsRef.current.editMode) {
+        setEditorHost({
+          module: wasmModule,
+          canvas,
+          levels: () => l.levels,
+          fetchLevel: async (levelId) => {
+            const entry = resolveLevelEntry(l.levels, levelId);
+            if (entry.id !== levelId) throw new Error(`No level "${levelId}" in the manifest.`);
+            const response = await fetch(`${assetUrl(`levels/${entry.file}`)}?ts=${Date.now()}`);
+            if (!response.ok) throw new Error(`Failed to fetch ${entry.file}: HTTP ${response.status}`);
+            return response.json();
+          },
+          loadBackgroundLayers,
+          loadDecorLayers,
+          setDecorator: (decorate) => { l.decorate = decorate; },
+          setListener: (listener) => { l.editorListener = listener; },
+          setMode: (mode) => {
+            l.mode = mode;
+            l.playtestDone = false;
+            setEditorMode(mode);
+            if (mode === 'edit') {
+              setDialogue(null);
+              setPhase(l.pause.resume());
+            }
+          },
+          playtest: (level, name) => {
+            l.mode = 'playtest';
+            setEditorMode('playtest');
+            return l.loadCustom?.({ id: EDITOR_LEVEL_ID, name, level }) ?? Promise.resolve(false);
+          },
+        });
+      }
+      if (e2e) {
+        window.__bv = {
+          ready: true,
+          levels: () => l.levels.map((level) => level.id),
+          ticks: () => e2e.tickCount,
+          load: async (levelId) => {
+            e2e.frozen = true;
+            const loaded = await load(levelId, { restart: true });
+            setPhase(l.pause.resume());
+            return loaded;
+          },
+          freeze: (on) => { e2e.frozen = on; },
+          play: async (levelId, code) => {
+            e2e.frozen = true;
+            if (!(await load(levelId, { restart: true }))) return { completed: false, ticks: 0, reason: `Level ${levelId} did not load.` };
+            setPhase(l.pause.resume());
+            return e2e.start(code);
+          },
+        };
+      }
+      setBoot({ phase: 'ready' });
+    };
+
+    run().catch((error: unknown) => {
+      console.error('Failed to initialize game:', error);
+      if (!disposed) setBoot({ phase: 'error', message: error instanceof Error ? error.message : String(error) });
+    });
+
+    return () => {
+      disposed = true;
+      stopObservingSize();
+      if (e2e) delete window.__bv;
+      stopLoop?.();
+      renderer?.dispose();
+      stopShellActions();
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('hashchange', onHashChange);
+      keyboard.dispose();
+      gamepad.reset();
+      ghostRef?.dispose();
+      audio.dispose();
+      if (l.audio === audio) l.audio = null;
+      l.load = null;
+      l.loadData = null;
+      l.game = null;
+      l.importReplay = null;
+      l.decorate = null;
+      l.editorListener = null;
+      game?.delete();
+    };
+    // `actions` is created once for the component's life (a ref), so the effect still runs once per mount.
+  }, [actions]);
+
+  return {
+    state: {
+      boot, audioStatus, phase, levels, currentLevelId, metadata, issues, finishedCount, volume, completedRun, dialogue, bindings, replays, settingsOpen,
+      customLevel, notice, editorHost, editorMode,
+    },
+    controls: controlsRef.current,
+    actions,
+  };
+};
 
   return { state, controls: runtime.controls, actions: runtime.actions };
 };

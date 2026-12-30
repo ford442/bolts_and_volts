@@ -1,33 +1,26 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { loadSimLevel } from '../../src/game/simLevel';
 import { createFrameState, readFrame, viewFrame, type FrameState } from '../../src/game/snapshot';
 import { normalizeLevelData } from '../../src/lib/levelData';
 import type { Game, GameModule } from '../../src/wasm/loader';
 
 /**
- * The real WASM simulation in Node, for replaying level solutions (tests/unit/levelSolutions.test.ts). It needs the
- * module built by `npm run build:wasm` (`src/wasm/main.js` + `main.wasm`, not committed); `wasmBuilt` is false without
- * it, so those tests skip on a machine with no emsdk. CI builds the module before the unit tests.
+ * The real WASM simulation in Node, for replaying level solutions (tests/unit/levelSolutions.test.ts) and everything else
+ * that needs it: the verifier build (`npm run build:wasm:verifier`, not committed), the same `.wasm` the game ships (which
+ * tests/unit/verifier.test.ts checks) behind glue that also runs outside a browser. `wasmBuilt` is false without it, so
+ * those tests skip on a machine with no emsdk. CI builds it before the unit tests.
  */
 
-const WASM_JS = fileURLToPath(new URL('../../src/wasm/main.js', import.meta.url));
-const WASM_BINARY = fileURLToPath(new URL('../../src/wasm/main.wasm', import.meta.url));
-export const wasmBuilt = existsSync(WASM_JS) && existsSync(WASM_BINARY);
+export const VERIFIER_JS = fileURLToPath(new URL('../../build/verifier/simulation.mjs', import.meta.url));
+export const VERIFIER_WASM = fileURLToPath(new URL('../../build/verifier/simulation.wasm', import.meta.url));
+export const wasmBuilt = existsSync(VERIFIER_JS) && existsSync(VERIFIER_WASM);
 
 let modulePromise: Promise<GameModule> | null = null;
 
-/** One module for the whole file: the `.wasm` is instantiated from disk (the glue's own loader expects a browser). */
+/** One module for the whole file. */
 export const loadNodeWasm = (): Promise<GameModule> => {
-  modulePromise ??= (async () => {
-    const { default: factory } = await import(/* @vite-ignore */ pathToFileURL(WASM_JS).href);
-    const bytes = readFileSync(WASM_BINARY);
-    return factory({
-      instantiateWasm: (imports: WebAssembly.Imports, done: (instance: WebAssembly.Instance, module: WebAssembly.Module) => void) => {
-        void WebAssembly.instantiate(bytes, imports).then((result) => done(result.instance, result.module));
-        return {};
-      },
-    }) as Promise<GameModule>;
-  })();
+  modulePromise ??= import(/* @vite-ignore */ pathToFileURL(VERIFIER_JS).href).then(({ default: createWasmModule }) => createWasmModule() as Promise<GameModule>);
   return modulePromise;
 };
 
@@ -68,7 +61,7 @@ export class Bot {
     });
     this.game.setDialogueCallback((index) => this.report.dialogue.push(index));
     this.game.setCheckpointCallback((index) => this.report.checkpoints.push(index));
-    this.game.loadLevel(normalizeLevelData(level).coreLevel);
+    if (!loadSimLevel(module, this.game, normalizeLevelData(level).coreLevel)) throw new Error('the module refused the level');
     this.capture();
   }
 

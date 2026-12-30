@@ -11,27 +11,14 @@
 #include <cstdio>
 #include <fstream>
 #include <iostream>
-#include <sstream>
 #include <string>
 #include <vector>
 
-#include "level_reader.hpp"
+#include "level_files.hpp"
 #include "replay_codec.hpp"
 #include "solutions.hpp"
 #include "state_trace.hpp"
 #include "sim/SimVersion.hpp"
-
-namespace {
-
-std::string readFile(const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) throw std::runtime_error("cannot read " + path + " (run `npm run gen:replay-levels` first, from the repository root)");
-    std::ostringstream text;
-    text << in.rdbuf();
-    return text.str();
-}
-
-}  // namespace
 
 int main(int argc, char** argv) {
     std::vector<std::string> wanted;
@@ -40,13 +27,12 @@ int main(int argc, char** argv) {
     for (const solutions::Solution& solution : solutions::all()) {
         if (!wanted.empty() && std::find(wanted.begin(), wanted.end(), solution.id) == wanted.end()) continue;
         try {
-            const std::string levelText = readFile(std::string("tests/replays/levels/") + solution.id + ".json");
-            const LevelSpec level = levelreader::readLevelSpec(Json::parse(levelText));
+            const LevelSpec level = levelfiles::load(solution.id).spec;
             Bot bot(level);
             solution.solve(bot, level);
             if (!bot.completed) throw std::runtime_error("the plan ended without reaching the goal");
 
-            replay::Replay recording = bot.toReplay(SIM_VERSION, solution.id, replay::fnv1a64(levelText));
+            replay::Replay recording = bot.toReplay(SIM_VERSION, solution.id, Simulation::hashLevel(level));
             // Drop what came after the completing tick.
             int left = bot.completedAtTick;
             std::vector<replay::Run> trimmed;

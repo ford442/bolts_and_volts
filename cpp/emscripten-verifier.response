@@ -1,0 +1,2 @@
+-o build/verifier/simulation.mjs
+-sENVIRONMENT=web,worker,node

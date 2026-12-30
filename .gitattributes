@@ -1,0 +1,2 @@
+# Level blobs (docs/architecture/level-blob.md): never normalize line endings in them.
+*.level binary

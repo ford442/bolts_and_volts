@@ -1764,3 +1764,28 @@ TEST_CASE("walking still tops out at exactly the move speed, both ways") {
     for (int i = 0; i < 120; ++i) tick(sim, LEFT);
     CHECK(sim.player().velocity.x == -sim.moveSpeed());
 }
+
+// --- Numbers past any real level (found by tests/native/fuzz) ------------------------------------------------------
+// A move that needs more substeps than an int holds takes the most there are, natively as in WASM (whose float to int
+// conversion saturates; on x86 it gave INT_MIN, so no substep ran and the body stood still).
+
+TEST_CASE("an absurdly fast launch moves the dog, like any other") {
+    for (const float vy : {1e12f, 1e30f}) {
+        CAPTURE(vy);
+        LevelSpec level = floorLevel();
+        level.launchers = {{{0.0f, 0.6f}, {2.0f, 1.0f}, {0.0f, vy}}};
+        Simulation sim = load(level);
+        for (int i = 0; i < 3; ++i) tick(sim);
+        CHECK(sim.player().position.y > vy * DT * 0.5f);
+    }
+}
+
+TEST_CASE("an absurdly fast mover moves, like any other") {
+    LevelSpec level = floorLevel();
+    Platform lift = box(0.0f, 100.0f, 2.0f, 0.2f);
+    lift.patrol = PlatformPatrol{{0.0f, 100.0f}, {0.0f, 1e14f}, 1e13f};
+    level.platforms.push_back(lift);
+    Simulation sim = load(level);
+    tick(sim);
+    CHECK(sim.platforms()[1].position.y > 1e11f);
+}

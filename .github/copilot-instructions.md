@@ -35,7 +35,7 @@ Bolts & Volts is a 2D platformer combining C++ game logic with a React/WebGL2 fr
 1. **Game Logic (C++/WASM)**
    - Location: `cpp/src/` — gameplay rules in `sim/` (`Simulation.cpp`, `Collision.cpp`, `Movers.cpp`, `Triggers.cpp`, `Courier.cpp`, `Cats.cpp`; no emscripten; tested natively), embind adapter in `Game.cpp`, cosmetic particles in `ParticleSystem.hpp`
    - Compiled via Emscripten to `src/wasm/main.js`
-   - Exported functions: `update()`, `handleInput()`, `captureFrame()` + `framePtr()` (one float snapshot per frame, read via `HEAPF32`), `loadLevel()` (takes an already-normalized level)
+   - Exported functions: `update()`, `handleInput()`, `captureFrame()` + `framePtr()` (one float snapshot per frame, read via `HEAPF32`), `levelBuffer()` + `loadLevel()` (a level blob, `docs/architecture/level-blob.md`; use `src/game/simLevel.ts`)
    - Uses callbacks (`setSoundCallback`, `setLevelCompleteCallback` with the mission results, `setCheckpointCallback`, `setDialogueCallback`) for JavaScript interop
 
 2. **TypeScript/React Frontend** (`src/`)
@@ -73,7 +73,6 @@ Bolts & Volts is a 2D platformer combining C++ game logic with a React/WebGL2 fr
 `src/wasm/main.d.ts` is generated from the Emscripten bindings in `cpp/src/main.cpp`. When modifying WASM exports:
 - Update `cpp/src/main.cpp` with new Emscripten binding entries
 - Rebuild WASM: `npm run build:wasm` (regenerates `main.d.ts`; commit it)
-- Adjust the narrowing in `src/wasm/loader.ts` only if the new export takes a level or callback
 
 ## Key Conventions
 
@@ -95,7 +94,7 @@ Bolts & Volts is a 2D platformer combining C++ game logic with a React/WebGL2 fr
 - **Value objects:** Use Emscripten's `emscripten::value_object` for simple POD structs (Vec2, Platform, InputState, AnimationState, Particle).
 - **Vectors:** Use `emscripten::register_vector` to expose `std::vector` to JavaScript with `.get(index)` and `.size()` methods.
 - **Callbacks:** Store callbacks as `emscripten::val` and invoke with `.call<void>("soundCallback", sound_name)` or similar.
-- **JSON interop:** Use `emscripten::val` for plain JavaScript objects (e.g., the normalized level passed from TypeScript; the readers in `Game.cpp` trust it).
+- **Structured data:** pass bytes through a heap buffer (levels: `levelBuffer` / `loadLevel`, saved states: `stateBuffer` / `loadState`), not JavaScript objects.
 
 ### TypeScript & Linting
 

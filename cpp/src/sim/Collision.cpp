@@ -10,7 +10,6 @@
 // broadphase grid offers, walked in ascending index order.
 
 using sim::CONTACT_EPSILON;
-using sim::MAX_VERTICAL_SUBSTEPS;
 using sim::boxesOverlap;
 
 void Simulation::moveVertical(Dog& dog, float dt) {
@@ -124,7 +123,7 @@ int Simulation::verticalSubsteps(const Dog& dog, float move) const {
     const float maxMove = 0.5f * (0.5f * body.size.y + minPlatformHalfHeight_);
     const float distance = std::abs(move);
     if (!(distance > maxMove)) return 1;
-    return std::min(MAX_VERTICAL_SUBSTEPS, static_cast<int>(std::ceil(distance / maxMove)));
+    return sim::cappedSubsteps(distance / maxMove);
 }
 
 void Simulation::moveHorizontal(Dog& dog, float dt) {

@@ -9,7 +9,7 @@
     },
     "name": {
       "type": "string",
-      "description": "Shown in the HUD (C++ default: \"untitled-level\"; the UI falls back to the manifest name)."
+      "description": "Shown in the HUD (default: the manifest name, then the id)."
     },
     "description": {
       "type": "string",

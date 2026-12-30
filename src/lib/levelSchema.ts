@@ -450,7 +450,7 @@ const optionalString = (description: string) =>
 export const LevelSchema = withHint(
   v.pipe(
     v.object({
-      name: optionalString('Shown in the HUD (C++ default: "untitled-level"; the UI falls back to the manifest name).'),
+      name: optionalString('Shown in the HUD (default: the manifest name, then the id).'),
       description: optionalString('Shown under the name.'),
       author: optionalString('Shown as "by ..." (UI only).'),
       spawn: withHint(v.optional(vec2('Where the player starts (centre of its body).')), {

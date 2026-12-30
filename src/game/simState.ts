@@ -1,4 +1,4 @@
-import type { Game } from '../wasm/loader';
+import type { ByteHeap, Game } from '../wasm/loader';
 import type { ReplayRecorder } from './replay';
 
 /**
@@ -12,11 +12,8 @@ import type { ReplayRecorder } from './replay';
 
 export type StateGame = Pick<Game, 'saveState' | 'statePtr' | 'stateBuffer' | 'loadState' | 'stateHash'>;
 
-/** Only the heap view: read it after every call that may grow memory, never cache it. */
-export type StateHeap = { readonly HEAPU8: Uint8Array };
-
 /** A copy of the current state (it stays valid after the module's buffer is reused). */
-export const saveSimState = (module: StateHeap, game: StateGame): Uint8Array => {
+export const saveSimState = (module: ByteHeap, game: StateGame): Uint8Array => {
   const length = game.saveState();
   const at = game.statePtr();
   return module.HEAPU8.slice(at, at + length);
@@ -26,7 +23,7 @@ export const saveSimState = (module: StateHeap, game: StateGame): Uint8Array => 
  * Restore `state`. False, and nothing changed, for a state of another level, simulation version or format, or a damaged
  * one. On success the recorder (if any) is cleared: the run in progress is no longer a replay.
  */
-export const restoreSimState = (module: StateHeap, game: StateGame, state: Uint8Array, recorder: ReplayRecorder | null): boolean => {
+export const restoreSimState = (module: ByteHeap, game: StateGame, state: Uint8Array, recorder: ReplayRecorder | null): boolean => {
   const at = game.stateBuffer(state.length);
   // stateBuffer may have grown memory: the HEAPU8 read here is the current one.
   module.HEAPU8.set(state, at);
