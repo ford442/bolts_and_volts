@@ -1,9 +1,9 @@
 import type { LevelManifestEntry } from '../lib/levelManifest';
 
 /**
- * Campaign rules that sit above one level: what the complete screen offers next, whether the simulation is paused,
- * and what is remembered between visits. Pure (storage is passed in), so `GameCanvas` only wires it to React and
- * the unit tests need no browser. One canvas, no routes.
+ * Campaign rules that sit above one level: what the complete screen offers next, which of two overlapping loads wins,
+ * and what is remembered between visits. Pure (storage is passed in), so `GameRuntime` only wires it up and the unit
+ * tests need no browser. One canvas, no routes.
  */
 
 // --- Route: what comes after a level -------------------------------------------------------------------------
@@ -45,40 +45,11 @@ export const createLoadSequence = () => {
 
 // --- Pause ---------------------------------------------------------------------------------------------------
 
-/** `complete` is a pause the player cannot toggle out of: only loading a level (Reload, Next, the dropdown) ends it. */
+/**
+ * `complete` is a pause the player cannot toggle out of: only loading a level (Reload, Next, the dropdown) ends it.
+ * The rules that move between them are in `runtime/sessionMachine.ts`.
+ */
 export type SessionPhase = 'playing' | 'paused' | 'complete';
-
-export type PauseControl = {
-  phase: () => SessionPhase;
-  /** What the game loop reads each frame: true in both `paused` and `complete`. */
-  isPaused: () => boolean;
-  /** Escape. Pauses or resumes; does nothing on the complete screen. Returns the phase after. */
-  toggle: () => SessionPhase;
-  /** Pause if playing (the tab was hidden, a settings screen opened); any other phase is left as it is. */
-  pause: () => SessionPhase;
-  /** The level was finished. */
-  complete: () => SessionPhase;
-  /** A level (re)loaded, or Resume was pressed: back to playing. */
-  resume: () => SessionPhase;
-};
-
-export const createPauseControl = (): PauseControl => {
-  let phase: SessionPhase = 'playing';
-  return {
-    phase: () => phase,
-    isPaused: () => phase !== 'playing',
-    toggle: () => {
-      if (phase !== 'complete') phase = phase === 'paused' ? 'playing' : 'paused';
-      return phase;
-    },
-    pause: () => {
-      if (phase === 'playing') phase = 'paused';
-      return phase;
-    },
-    complete: () => { phase = 'complete'; return phase; },
-    resume: () => { phase = 'playing'; return phase; },
-  };
-};
 
 // --- Progress (localStorage) ---------------------------------------------------------------------------------
 

@@ -8,7 +8,6 @@ import {
   clearProgress,
   completedCount,
   createLoadSequence,
-  createPauseControl,
   emptyProgress,
   formatMissionTime,
   loadProgress,
@@ -32,43 +31,6 @@ const memoryStorage = (initial?: string): ProgressStorage & { data: Map<string, 
 
 const levels = normalizeLevelManifest({
   levels: [{ id: 'a', file: 'a.json' }, { id: 'b', file: 'b.json' }, { id: 'c', file: 'c.json' }],
-});
-
-describe('createPauseControl', () => {
-  it('Escape toggles playing and paused', () => {
-    const pause = createPauseControl();
-    expect(pause.isPaused()).toBe(false);
-    expect(pause.toggle()).toBe('paused');
-    expect(pause.isPaused()).toBe(true);
-    expect(pause.toggle()).toBe('playing');
-    expect(pause.isPaused()).toBe(false);
-  });
-
-  it('level complete pauses, and Escape cannot lift it; a level load does', () => {
-    const pause = createPauseControl();
-    expect(pause.complete()).toBe('complete');
-    expect(pause.isPaused()).toBe(true);
-    expect(pause.toggle()).toBe('complete');
-    expect(pause.isPaused()).toBe(true);
-    expect(pause.resume()).toBe('playing');
-    expect(pause.isPaused()).toBe(false);
-  });
-
-  it('pause() pauses only a game that is playing (a hidden tab, an open settings screen)', () => {
-    const pause = createPauseControl();
-    expect(pause.pause()).toBe('paused');
-    expect(pause.pause()).toBe('paused');
-    expect(pause.resume()).toBe('playing');
-    pause.complete();
-    expect(pause.pause()).toBe('complete');
-    expect(pause.isPaused()).toBe(true);
-  });
-
-  it('finishing a level while paused moves to the complete screen', () => {
-    const pause = createPauseControl();
-    pause.toggle();
-    expect(pause.complete()).toBe('complete');
-  });
 });
 
 describe('progress storage', () => {

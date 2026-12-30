@@ -22,7 +22,7 @@ const LevelEditor = lazy(() => import('../editor/LevelEditor'));
 
 /**
  * React shell around the game: the canvas and its overlays. The game itself (module, renderer, level loading, loop)
- * is `useGameRuntime`; the game's keys (move, jump, ability, switch dog, restart, pause) are actions fed by the keyboard,
+ * is `GameRuntime` (src/game/runtime), reached through `useGameRuntime`; the game's keys (move, jump, ability, switch dog, restart, pause) are actions fed by the keyboard,
  * a gamepad and the touch buttons (src/game/actions.ts); the fixed one-shot hotkeys are the table in
  * src/game/hotkeys.ts; per-frame HUD text is written straight to DOM refs, so this component only re-renders on level
  * change, volume, hotkey toggles, level complete and the settings screen.

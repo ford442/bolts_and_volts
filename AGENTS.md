@@ -96,11 +96,17 @@ native tests, since the e2e suite stubs WASM.
   level geometry crosses once; the loop applies moving-platform updates by
   platform index.
 - `src/game/loop.ts` runs fixed 1/60-second simulation steps (at most four per
-  frame), then reads and draws one `Scene` snapshot. `useGameRuntime.ts` owns
-  setup, teardown and controls, `game/levelLoader.ts` level loading and
-  `game/hotkeys.ts` the hotkey table; `GameCanvas.tsx` and
+  frame), then reads and draws one `Scene` snapshot. `game/runtime/` owns
+  setup, teardown, controls and the session rules, `game/levelLoader.ts` level
+  loading and `game/hotkeys.ts` the hotkey table; `GameCanvas.tsx` and
   `components/overlays/` are the view. Do not put per-frame values in React
   state.
+- Layering of the shell: `game/runtime/` imports no React and reaches the
+  browser only through `ports.ts` (`browserPorts.ts` is the real set, tests pass
+  fakes). Pause, settings, playtest and level-complete rules change only through
+  `sessionMachine.ts`. `components/useGameRuntime.ts` is a
+  `useSyncExternalStore` adapter and holds no logic. No state or state-machine
+  library.
 - The level format is defined once in `src/lib/levelSchema.ts` (Valibot): the
   types, the lenient normalizer, the validator's messages and the generated
   `public/levels/level.schema.json` (`npm run gen:level-schema`) all come from it.

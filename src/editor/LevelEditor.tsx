@@ -10,7 +10,7 @@ import { normalizeLevelData } from '../lib/levelData';
 import type { LevelFile, Vec2 } from '../lib/levelSchema';
 import { decodeLevelShare, encodeLevelShare, shareUrl } from '../lib/levelShare';
 import { validateLevel } from '../lib/levelValidator';
-import type { Game } from '../wasm/loader';
+import type { GamePort } from '../game/runtime/ports';
 import { launcherArc } from './arc';
 import {
   addEntity,
@@ -145,7 +145,7 @@ const LevelEditor = ({ host, mode, requestedLevelId, currentLevelId }: Props) =>
   const hoverRef = useRef<Selection | null>(null);
   const cursorRef = useRef<Vec2 | null>(null);
   const arcRef = useRef<Vec2[] | null>(null);
-  const arcGameRef = useRef<Game | null>(null);
+  const arcGameRef = useRef<GamePort | null>(null);
   const layersRef = useRef<{ background: BackgroundLayer[]; decor: DecorLayers } | null>(null);
   const statusRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);

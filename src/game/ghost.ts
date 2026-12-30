@@ -1,5 +1,5 @@
 import type { CoreLevel } from '../lib/levelData';
-import type { Game, GameModule } from '../wasm/loader';
+import type { GamePort, ModulePort } from './runtime/ports';
 import { bitsToInput, ReplayCursor, type Replay } from './replay';
 import { createFrameState, readFrame, viewFrame, type FrameState } from './snapshot';
 import { FIXED_STEP } from './timing';
@@ -11,14 +11,14 @@ import { FIXED_STEP } from './timing';
  * stands where it finished (at the goal, for a replay of a completed run).
  */
 export class Ghost {
-  private readonly module: GameModule;
-  private readonly game: Game;
+  private readonly module: ModulePort;
+  private readonly game: GamePort;
   private readonly frame: FrameState = createFrameState();
   private readonly keys = bitsToInput(0);
   private cursor: ReplayCursor | null = null;
   private running = false;
 
-  constructor(module: GameModule) {
+  constructor(module: ModulePort) {
     this.module = module;
     this.game = new module.Game();
   }

@@ -61,7 +61,7 @@ export const parseSfxTable = (json: unknown, baseUrl: string): SfxTable => {
 export const loadSfxTable = async (
   tableUrl: string,
   baseUrl: string,
-  fetchFn: typeof fetch = fetch,
+  fetchFn: (url: string) => Promise<Pick<Response, 'ok' | 'status' | 'json'>> = fetch,
 ): Promise<{ table: SfxTable; failed: string[] }> => {
   try {
     const response = await fetchFn(tableUrl);

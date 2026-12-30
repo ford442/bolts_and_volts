@@ -71,8 +71,8 @@ export const applyMovers = (movers: readonly MoverView[], platforms: Platform[])
 export type LoopRenderer = Pick<Renderer, 'drawScene' | 'isContextLost' | 'onContextChange'>;
 
 export type GameLoopOptions = {
-  module: GameModule;
-  game: Game;
+  module: Pick<GameModule, 'HEAPF32'>;
+  game: Pick<Game, 'handleInput' | 'update' | 'captureFrame' | 'framePtr'>;
   renderer: LoopRenderer;
   /** The keys of each tick, from every device (`Actions`). Its latched presses are dropped while paused. */
   input: InputSource;

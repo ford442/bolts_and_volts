@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- **The game's session logic left React.** `src/game/runtime/` holds it in plain TypeScript: a pure session machine (pause, settings, playtest, level complete), `GameRuntime` (boot and the level lifecycle, behind ports for the module, renderer, audio, devices, storage, clock and page) and a small external store. `useGameRuntime.ts` is now a `useSyncExternalStore` adapter. No new dependency and no intended behaviour change. Tests: the machine, the store, and the runtime with fake ports.
+
 ### Added
 
 - **A sound for every world verb, from a table.** `public/audio/sfx.json` maps each sound name to its file, gain, pitch jitter and voice limit (Valibot-validated in `src/audio/sfxTable.ts`; a bad entry is dropped and named, the rest still load) and replaces the hard-coded `SFX_URLS`. `Game::dispatchEvents` now plays a sound for `Respawned`, `PayloadPickedUp`, `TerminalUsed`, `PlatePressed`, `DoorOpened`, `DoorClosed`, `CatNoticed`, `CatStunned` and `Collected`; the nine new effects are synthesized by `scripts/gen_sfx.py` (reproducible, about 40 KiB in all). The sound files moved from `public/` to `public/audio/`. `AudioManager` plays each sound at its gain, detunes it by its jitter and caps its copies at its voice limit. Nothing the simulation does changed (no `SIM_VERSION` bump, golden replays unchanged). Tests: table parsing and loading, the per-sound options, a guard that the table and the names in `Game.cpp` agree, and the courier-3 solution now expects the plate, door, cat and collectible sounds.

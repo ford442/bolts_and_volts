@@ -43,8 +43,8 @@ Any command that compiles WASM needs `em++` (emsdk 6.0.13): on `PATH`, or found 
 
 ```
 C++ sim (cpp/src/sim) → Game.cpp (embind) → src/wasm/main.js + main.wasm (+ generated main.d.ts)
-  → src/game/loop.ts (rAF, fixed 1/60 step, one snapshot read per frame)
-      ↙ src/gl/* (WebGL2 only)        ↘ src/components/* (React shell; no per-frame React state)
+  → src/game/loop.ts (rAF, fixed 1/60 step, one snapshot read per frame) → src/gl/* (WebGL2 only)
+      ↑ started by src/game/runtime/* (session logic, no React) → src/components/* (React shell; no per-frame React state)
 ```
 
 ## Rules that are easy to break
@@ -52,6 +52,9 @@ C++ sim (cpp/src/sim) → Game.cpp (embind) → src/wasm/main.js + main.wasm (+ 
 **Layering and determinism**
 - C++ owns physics, collision, abilities, camera, goals and the particle simulation. `src/gl` owns GL only. `loop.ts` does the
   per-frame work and never touches React state; per-frame HUD text goes to DOM refs.
+- Session logic (boot, level lifecycle, pause and settings rules, progress, replays) lives in `src/game/runtime/`: no React
+  imports, the outside world only through `ports.ts`, pause rules only in `sessionMachine.ts`. `useGameRuntime.ts` stays a
+  thin adapter; a new rule gets a test in `tests/unit/sessionMachine.test.ts` or `gameRuntime.test.ts`. No state library.
 - `cpp/src/sim` has **no emscripten include, no RNG, no JSON**: it takes an already-parsed `LevelSpec`. A run is the level plus one
   `InputState` per tick. `Game.cpp` is the embind adapter: gameplay rules belong in the sim, not there.
 - The TS loop calls `Game::update` with exactly 1/60 s. Native tests build with `-ffp-contract=off` so they match wasm bit for bit.
