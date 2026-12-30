@@ -20,8 +20,7 @@
 #include <string>
 #include <vector>
 
-#include "json.hpp"
-#include "level_reader.hpp"
+#include "level_files.hpp"
 #include "random_keys.hpp"
 #include "replay_codec.hpp"
 #include "sim/SimState.hpp"
@@ -211,20 +210,10 @@ const char* const CONTACTS = "cpp/src/sim/TriggerContacts.hpp";
 
 // --- Levels and ticks ---------------------------------------------------------------------------------------------
 
-struct Level {
-    std::string id;
-    LevelSpec spec;
-};
+using levelfiles::Level;
 
-// Every shipped level, as the golden replays read it (tests/replays/levels/<id>.json, in manifest order).
 std::vector<Level> shippedLevels() {
-    const Json manifest = Json::parse(readFile("public/levels/manifest.json"));
-    std::vector<Level> levels;
-    const Json& list = manifest["levels"];
-    for (std::size_t i = 0; i < list.size(); ++i) {
-        const std::string id = list.at(i)["id"].asString();
-        levels.push_back({id, levelreader::readLevelSpec(Json::parse(readFile(fs::path("tests/replays/levels") / (id + ".json"))))});
-    }
+    std::vector<Level> levels = levelfiles::all();
     REQUIRE(levels.size() >= 2);
     return levels;
 }
@@ -525,27 +514,27 @@ TEST_CASE("state: header, hash and a capture that does not depend on the buffer 
         CHECK(u32At(state, 0) == SIM_STATE_MAGIC);
         CHECK(u32At(state, 4) == SIM_STATE_FORMAT);
         CHECK(u32At(state, 8) == static_cast<std::uint32_t>(SIM_VERSION));
-        CHECK((static_cast<std::uint64_t>(u32At(state, 12)) | (static_cast<std::uint64_t>(u32At(state, 16)) << 32)) == sim.levelFingerprint());
+        CHECK((static_cast<std::uint64_t>(u32At(state, 12)) | (static_cast<std::uint64_t>(u32At(state, 16)) << 32)) == sim.levelHash());
         CHECK(u32At(state, 20) == state.bytes.size() - SIM_STATE_HEADER_SIZE);
         CHECK(sim.stateHash() == fnv1a64(state.bytes.data() + SIM_STATE_HEADER_SIZE, state.bytes.size() - SIM_STATE_HEADER_SIZE));
 
         SimState again;
         sim.captureState(again);
         CHECK(again.bytes == state.bytes);
-        CHECK(sim.levelFingerprint() == Simulation::fingerprintLevel(level.spec));
+        CHECK(sim.levelHash() == Simulation::hashLevel(level.spec));
     }
 
-    // The fingerprint tells levels apart, and a field the sim reads changes it.
-    std::set<std::uint64_t> fingerprints;
-    for (const Level& level : levels) fingerprints.insert(Simulation::fingerprintLevel(level.spec));
-    CHECK(fingerprints.size() == levels.size());
+    // The hash tells levels apart, and a field the sim reads changes it (level_tests.cpp checks every field).
+    std::set<std::uint64_t> hashes;
+    for (const Level& level : levels) hashes.insert(Simulation::hashLevel(level.spec));
+    CHECK(hashes.size() == levels.size());
     LevelSpec nudged = levels[0].spec;
     REQUIRE(!nudged.platforms.empty());
     nudged.platforms[0].size.x += 0.25f;
-    CHECK(Simulation::fingerprintLevel(nudged) != Simulation::fingerprintLevel(levels[0].spec));
+    CHECK(Simulation::hashLevel(nudged) != Simulation::hashLevel(levels[0].spec));
     nudged = levels[0].spec;
     nudged.camera.followY = !nudged.camera.followY;
-    CHECK(Simulation::fingerprintLevel(nudged) != Simulation::fingerprintLevel(levels[0].spec));
+    CHECK(Simulation::hashLevel(nudged) != Simulation::hashLevel(levels[0].spec));
 }
 
 TEST_CASE("state: a refused restore changes nothing and says why") {
@@ -597,7 +586,7 @@ TEST_CASE("state: a refused restore changes nothing and says why") {
     refused(bad, levels[0].spec.partner ? StateLoad::Ok : StateLoad::Damaged);
     CHECK(target.restoreState(nullptr, 0) == StateLoad::Damaged);
 
-    // Another level: refused by its fingerprint, even if the layout happened to fit.
+    // Another level: refused by its hash, even if the layout happened to fit.
     Simulation elsewhere;
     start(elsewhere, levels[1].spec);
     SimState other;

@@ -1,10 +1,10 @@
 #include <cstdint>
 #include <cstring>
 #include <optional>
-#include <string>
 #include <type_traits>
 #include <vector>
 
+#include "LevelReader.hpp"
 #include "SimState.hpp"
 #include "SimVersion.hpp"
 #include "Simulation.hpp"
@@ -18,8 +18,7 @@
 //   enum                  4 bytes: its value as int32
 //   std::vector           uint32 length, then the elements
 //   std::optional         1 byte (0 absent, 1 present), then the value
-//   std::string           uint32 length, then the bytes (level fingerprint only: no string is state)
-//   a struct              its fields, in list order (only its state fields, unless walking the level)
+//   a struct              its state fields, in list order (no string is state)
 
 // The walks are generated per type; their byte-level primitives stay out of line so -O3 -flto does not copy a vector
 // insert or a bounds check into every field (inlined, the release WASM was about 10 kB larger).
@@ -79,17 +78,14 @@ std::uint64_t loadU64(const std::uint8_t* at) {
     return static_cast<std::uint64_t>(loadU32(at)) | (static_cast<std::uint64_t>(loadU32(at + 4)) << 32);
 }
 
-// Writes values in the state encoding. `level` false: the state entries only (capture, stateHash). True: every entry,
-// state and fixed alike (the level fingerprint).
+// Writes the state entries of a walk in the state encoding (capture, stateHash).
 class Encoder {
 public:
-    Encoder(Sink& sink, bool level) : sink_(sink), level_(level) {}
+    explicit Encoder(Sink& sink) : sink_(sink) {}
 
     template <class T> void state(const char*, const T& value) { put(value); }
     template <class T> void index(const char*, const T& value, std::size_t) { put(value); }
-    template <class T> void fixed(const char*, const T& value) {
-        if (level_) put(value);
-    }
+    template <class T> void fixed(const char*, const T&) {}
     void derived(const char*) {}
     void scratch(const char*) {}
 
@@ -107,9 +103,6 @@ public:
             putU32(static_cast<std::uint32_t>(static_cast<std::int32_t>(value)));
         } else if constexpr (std::is_integral<T>::value) {
             putU32(static_cast<std::uint32_t>(value));
-        } else if constexpr (std::is_same<T, std::string>::value) {
-            putU32(static_cast<std::uint32_t>(value.size()));
-            sink_.put(reinterpret_cast<const std::uint8_t*>(value.data()), value.size());
         } else if constexpr (IsVector<T>::value) {
             putU32(static_cast<std::uint32_t>(value.size()));
             for (const auto& element : value) put(static_cast<const typename T::value_type&>(element));
@@ -129,7 +122,6 @@ private:
     }
 
     Sink& sink_;
-    bool level_;
 };
 
 // Reads a body in the state encoding. `apply` false only checks it against the simulation it would land in (every
@@ -244,15 +236,15 @@ void Simulation::captureState(SimState& out) const {
     bytes.resize(SIM_STATE_HEADER_SIZE);
     simstate::Sink sink;
     sink.out = &bytes;
-    simstate::Encoder encoder(sink, false);
+    simstate::Encoder encoder(sink);
     visitMembers(encoder, *this);
 
     std::uint8_t* header = bytes.data();
     simstate::storeU32(header, SIM_STATE_MAGIC);
     simstate::storeU32(header + 4, SIM_STATE_FORMAT);
     simstate::storeU32(header + 8, static_cast<std::uint32_t>(SIM_VERSION));
-    simstate::storeU32(header + 12, static_cast<std::uint32_t>(levelFingerprint_));
-    simstate::storeU32(header + 16, static_cast<std::uint32_t>(levelFingerprint_ >> 32));
+    simstate::storeU32(header + 12, static_cast<std::uint32_t>(levelHash_));
+    simstate::storeU32(header + 16, static_cast<std::uint32_t>(levelHash_ >> 32));
     simstate::storeU32(header + 20, static_cast<std::uint32_t>(bytes.size() - SIM_STATE_HEADER_SIZE));
 }
 
@@ -261,7 +253,7 @@ StateLoad Simulation::restoreState(const std::uint8_t* data, std::size_t size) {
     if (simstate::loadU32(data) != SIM_STATE_MAGIC) return StateLoad::Damaged;
     if (simstate::loadU32(data + 4) != SIM_STATE_FORMAT) return StateLoad::OtherFormat;
     if (simstate::loadU32(data + 8) != static_cast<std::uint32_t>(SIM_VERSION)) return StateLoad::OtherVersion;
-    if (simstate::loadU64(data + 12) != levelFingerprint_) return StateLoad::OtherLevel;
+    if (simstate::loadU64(data + 12) != levelHash_) return StateLoad::OtherLevel;
     const std::size_t bodySize = size - SIM_STATE_HEADER_SIZE;
     if (simstate::loadU32(data + 20) != bodySize) return StateLoad::Damaged;
 
@@ -279,14 +271,15 @@ StateLoad Simulation::restoreState(const std::uint8_t* data, std::size_t size) {
 
 std::uint64_t Simulation::stateHash() const {
     simstate::Sink sink;
-    simstate::Encoder encoder(sink, false);
+    simstate::Encoder encoder(sink);
     visitMembers(encoder, *this);
     return sink.hash;
 }
 
-SIM_STATE_NOINLINE std::uint64_t Simulation::fingerprintLevel(const LevelSpec& level) {
+SIM_STATE_NOINLINE std::uint64_t Simulation::hashLevel(const LevelSpec& level) {
     simstate::Sink sink;
-    simstate::Encoder encoder(sink, true);
-    encoder.put(level);
+    std::vector<std::uint8_t> blob;
+    encodeLevel(level, blob);
+    sink.put(blob.data(), blob.size());
     return sink.hash;
 }

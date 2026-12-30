@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { loadSimLevel } from '../../src/game/simLevel';
 import { createFrameState, readFrame, viewFrame, type FrameState } from '../../src/game/snapshot';
 import { normalizeLevelData } from '../../src/lib/levelData';
 import type { Game, GameModule } from '../../src/wasm/loader';
@@ -68,7 +69,7 @@ export class Bot {
     });
     this.game.setDialogueCallback((index) => this.report.dialogue.push(index));
     this.game.setCheckpointCallback((index) => this.report.checkpoints.push(index));
-    this.game.loadLevel(normalizeLevelData(level).coreLevel);
+    if (!loadSimLevel(module, this.game, normalizeLevelData(level).coreLevel)) throw new Error('the module refused the level');
     this.capture();
   }
 

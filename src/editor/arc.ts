@@ -1,4 +1,5 @@
 import { bitsToInput } from '../game/replay';
+import { loadSimLevel } from '../game/simLevel';
 import { AnimState, createFrameState, readFrame, viewFrame } from '../game/snapshot';
 import { FIXED_STEP } from '../game/timing';
 import { normalizeLevelData } from '../lib/levelData';
@@ -29,7 +30,7 @@ export const launcherArc = (module: GameModule, game: Game, draft: LevelFile, la
   const start = arcStart(launcher);
   // One dog (Bolts), no payload to fetch: only the flight matters.
   const { partner: _partner, payload: _payload, ...rest } = draft;
-  game.loadLevel(normalizeLevelData({ ...rest, spawn: start }).coreLevel);
+  if (!loadSimLevel(module, game, normalizeLevelData({ ...rest, spawn: start }).coreLevel)) return [];
   const frame = createFrameState();
   const keys = bitsToInput(0);
   const points: Vec2[] = [start];

@@ -8,7 +8,7 @@
 //            inside a member that is state; Platform::position is state in platforms_, level data in LevelSpec)
 //   index    state that indexes `count` things: a restore checks the bound
 //   fixed    a struct field that only the level sets (loadLevel copies or derives it and nothing changes it afterwards):
-//            not state, but part of the level fingerprint
+//            not state, but part of the level (and so of its hash, through the blob: LevelReader.cpp)
 //   derived  a Simulation member that loadLevel rebuilds from the level (grids, lookup tables, tuning)
 //   scratch  a Simulation member that no tick reads before writing it (buffers, the undrained events)
 //
@@ -137,7 +137,7 @@ SIM_STATE_FIELDS(CameraTuning) {
     v.fixed("lookAheadY", s.lookAheadY);
 }
 
-// Level data only: never state. Every field is in the fingerprint.
+// Level data only: never state. Every field is in the blob (tests/native/level_tests.cpp walks this list to check it).
 SIM_STATE_FIELDS(LevelSpec) {
     v.fixed("spawn", s.spawn);
     v.fixed("platforms", s.platforms);
@@ -262,7 +262,7 @@ void Simulation::visitMembers(V& v, S& s) {
     v.state("swapKeyHeld_", s.swapKeyHeld_);
     v.state("inputResync_", s.inputResync_);
     v.scratch("events_");  // drained after every call; restoreState drops any left
-    v.derived("levelFingerprint_");
+    v.derived("levelHash_");
 }
 
 #endif // SIM_STATE_FIELDS_HPP

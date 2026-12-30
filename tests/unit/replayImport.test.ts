@@ -17,13 +17,15 @@ const deps = (finishAt: number | null, loaded: CoreLevel | null = level): Import
   return {
     levels: entries,
     loadLevel: async () => loaded,
+    module: { HEAPU8: new Uint8Array(1024) },
     createGame: () => {
       state.created++;
       let ticks = 0;
       let done: ((r: { ticks: number; respawns: number; collected: number; collectibles: number }) => void) | null = null;
       const game: ReplayGame = {
         setLevelCompleteCallback: (cb) => { done = cb; },
-        loadLevel: () => { ticks = 0; },
+        levelBuffer: () => 0,
+        loadLevel: () => { ticks = 0; return true; },
         restoreCheckpoint: () => true,
         handleInput: () => undefined,
         update: () => { ticks++; if (ticks === finishAt) done?.({ ticks: ticks - 1, respawns: 0, collected: 1, collectibles: 1 }); },

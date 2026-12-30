@@ -17,7 +17,6 @@ export interface ClassHandle {
 }
 export interface Game extends ClassHandle {
   setSoundCallback(_0: (soundName: string) => void): void;
-  loadLevel(_0: object): void;
   setLevelCompleteCallback(_0: (results: MissionResults) => void): void;
   setCheckpointCallback(_0: (index: number) => void): void;
   setDialogueCallback(_0: (index: number) => void): void;
@@ -27,12 +26,13 @@ export interface Game extends ClassHandle {
   restoreCheckpoint(_0: number): boolean;
   saveState(): number;
   framePtr(): number;
+  levelBuffer(_0: number): number;
+  loadLevel(_0: number, _1: number): boolean;
   statePtr(): number;
   stateBuffer(_0: number): number;
   loadState(_0: number, _1: number): boolean;
   update(_0: number): void;
-  getLevelName(): string;
-  getLevelDescription(): string;
+  levelHash(): string;
   stateHash(): string;
 }
 

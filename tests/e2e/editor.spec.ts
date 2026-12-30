@@ -2,7 +2,8 @@ import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { EDITOR_STORAGE_KEY } from '../../src/editor/storage';
 import { validateLevel } from '../../src/lib/levelValidator';
-import { routeWasmStub, type StubScene } from './wasmStub';
+import { KIND_INFO } from '../../src/editor/kinds';
+import { hashOf, routeWasmStub, stubLevel, type StubScene } from './wasmStub';
 
 // The level editor (`?edit`) over the stubbed module: the shell, the canvas gestures, the inspector, undo, autosave,
 // playtest (a `loadLevel` of the draft), download and share links. The real simulation's part (the launcher arc) is
@@ -17,6 +18,18 @@ const SCENE: StubScene = {
 const MANIFEST = { levels: [{ id: 'e2e-level', file: 'e2e-level.json', name: 'Editor Test Level' }] };
 
 type Vec = { x: number; y: number };
+
+const LEVEL_HASH = hashOf(stubLevel(SCENE));
+
+/** Edit the draft in a way the simulation sees; returns the hash of the edited level. */
+const placeCollectible = async (page: Page): Promise<string> => {
+  const position = { x: 3, y: 1.5 };
+  await page.getByTestId('tool-collectibles').click();
+  const at = (await worldToScreen(page))(position);
+  await page.mouse.click(at.x, at.y);
+  await expect(page.getByTestId('inspector-title')).toHaveText('Collectible #0');
+  return hashOf({ ...stubLevel(SCENE), collectibles: [{ position, size: KIND_INFO.collectibles.size }] });
+};
 
 const openEditor = async (page: Page, query = '?edit=e2e-level') => {
   await routeWasmStub(page, SCENE, { manifest: MANIFEST });
@@ -51,7 +64,7 @@ test('the editor is its own chunk: the game never loads it, ?edit does', async (
   page.on('request', (request) => { if (request.url().includes('/src/editor/')) editorModules.push(request.url()); });
   await routeWasmStub(page, SCENE, { manifest: MANIFEST });
   await page.goto('/');
-  await expect.poll(() => page.evaluate(() => window.__stub?.loaded.at(-1))).toBe('Editor Test Level');
+  await expect.poll(() => page.evaluate(() => window.__stub?.loaded.at(-1))).toBe(LEVEL_HASH);
   await expect(page.getByTestId('open-editor')).toHaveAttribute('href', '?edit=e2e-level');
   expect(editorModules).toEqual([]);
 
@@ -148,11 +161,13 @@ test('a draft is autosaved and comes back after a reload, until reverted', async
 
 test('playtest loads the draft into the game, and Esc comes back to the same draft', async ({ page }) => {
   await openEditor(page);
+  const draftHash = await placeCollectible(page);
+  await page.keyboard.press('Escape');
   await page.getByTestId('level-name').fill('Draft Under Test');
   await page.getByTestId('level-name').press('Enter');
   await page.getByTestId('editor-play').click();
   await expect(page.getByTestId('editor-playtest')).toBeVisible();
-  await expect.poll(() => page.evaluate(() => window.__stub?.loaded.at(-1))).toBe('Draft Under Test');
+  await expect.poll(() => page.evaluate(() => window.__stub?.loaded.at(-1))).toBe(draftHash);
   // The game ticks while playtesting, not while editing.
   const before = await page.evaluate(() => window.__stub.updates);
   await expect.poll(() => page.evaluate(() => window.__stub.updates)).toBeGreaterThan(before + 10);
@@ -186,6 +201,8 @@ test('download writes a level file that passes the schema', async ({ page }) => 
 
 test('a share link plays the draft in the game; a damaged one says so', async ({ page }) => {
   await openEditor(page);
+  const draftHash = await placeCollectible(page);
+  await page.keyboard.press('Escape');
   await page.getByTestId('level-name').fill('Shared Draft');
   await page.getByTestId('level-name').press('Enter');
   await page.getByTestId('editor-share').click();
@@ -193,11 +210,11 @@ test('a share link plays the draft in the game; a damaged one says so', async ({
   expect(link).toMatch(/\/#level=bvl1\.[A-Za-z0-9_-]+$/);
 
   await page.goto(link);
-  await expect.poll(() => page.evaluate(() => window.__stub?.loaded.at(-1))).toBe('Shared Draft');
+  await expect.poll(() => page.evaluate(() => window.__stub?.loaded.at(-1))).toBe(draftHash);
   await expect(page.getByTestId('level-editor')).toHaveCount(0);
   await expect(page.locator('.game-controls select')).toContainText('(shared)');
 
   await page.goto('/#level=bvl1.not-a-level');
   await expect(page.getByTestId('game-notice')).toContainText('damaged');
-  await expect.poll(() => page.evaluate(() => window.__stub?.loaded.at(-1))).toBe('Editor Test Level');
+  await expect.poll(() => page.evaluate(() => window.__stub?.loaded.at(-1))).toBe(LEVEL_HASH);
 });

@@ -183,7 +183,7 @@ public:
     void drainEvents(std::vector<SimEvent>& out);
 
     // Dynamic state (SimState.hpp). captureState writes it into `out` (reusing its buffer). restoreState puts back one
-    // captured on this level (the same levelFingerprint(), SIM_STATE_FORMAT and SIM_VERSION) and drops the events not yet
+    // captured on this level (the same levelHash(), SIM_STATE_FORMAT and SIM_VERSION) and drops the events not yet
     // drained; when it refuses (the reason is returned) it changes nothing. The key latches are state too, so the next
     // handleInput() sees the edges the captured run would have seen. stateHash() is the FNV-1a 64 of the state's body,
     // computed without building it.
@@ -191,10 +191,10 @@ public:
     StateLoad restoreState(const std::uint8_t* data, std::size_t size);
     StateLoad restoreState(const SimState& state) { return restoreState(state.bytes.data(), state.bytes.size()); }
     std::uint64_t stateHash() const;
-    // FNV-1a 64 over every field of the LevelSpec last loaded (0 before the first load): the "same level?" check of a
-    // restore.
-    std::uint64_t levelFingerprint() const { return levelFingerprint_; }
-    static std::uint64_t fingerprintLevel(const LevelSpec& level);
+    // The level hash of the LevelSpec last loaded (0 before the first load): FNV-1a 64 of its blob (LevelReader.hpp), the
+    // "same level?" check of a restore and of a replay. src/game/replay.ts `levelHash` computes the same value.
+    std::uint64_t levelHash() const { return levelHash_; }
+    static std::uint64_t hashLevel(const LevelSpec& level);
 
     // The one list of this class's data members, each marked state, index, derived (rebuilt by loadLevel) or scratch. Defined
     // in StateFields.hpp; public only so that SimState.cpp and the coverage test (tests/native/state_tests.cpp) can walk
@@ -355,7 +355,7 @@ private:
     bool inputResync_ = false;  // set by resyncInput(): the next handleInput() only records the held keys
 
     std::vector<SimEvent> events_;
-    std::uint64_t levelFingerprint_ = 0;  // fingerprintLevel() of the loaded level
+    std::uint64_t levelHash_ = 0;  // hashLevel() of the loaded level
 };
 
 #endif // SIMULATION_HPP
