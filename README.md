@@ -110,6 +110,7 @@ Compiling C++ requires the [Emscripten SDK](https://emscripten.org/docs/getting_
 | --- | --- | --- |
 | `npm run build:wasm:debug` | `-O1 -g -gsource-map -sASSERTIONS=2` | `npm run dev` |
 | `npm run build:wasm` | `-O3 -sASSERTIONS=0` | `npm run build` |
+| `npm run build:wasm:verifier` | the release flags, for Node, Deno and workers too (`build/verifier/`) | the unit tests |
 
 Both share `cpp/emscripten-common.response`; see [`cpp/README.md`](./cpp/README.md) for the flag rationale. Output is `src/wasm/main.js` + `main.wasm` (gitignored).
 

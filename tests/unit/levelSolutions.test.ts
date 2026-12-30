@@ -6,7 +6,7 @@ import { Bot, loadNodeWasm, readLevelFile, wasmBuilt } from './wasmHarness';
 /**
  * Scripted solutions for the courier levels that introduce the new verbs, replayed against the real WASM simulation,
  * plus runs showing that each verb is needed: without it the same route stalls or kills. Skipped when the module is
- * not built (`npm run build:wasm`); CI builds it before the unit tests.
+ * not built (`npm run build:wasm:verifier`); CI builds it before the unit tests.
  */
 
 const CRACKED_FLOOR = 1; // courier-3 platform index

@@ -34,6 +34,7 @@ const setup = (files: Record<string, unknown>, initialProgress: Progress = empty
   const started: { levelId: string; level: CoreLevel; checkpoint: number | null }[] = [];
   const restored: number[] = [];
   let knownCheckpoints = 1;
+  let refuse = false;
   let progress = initialProgress;
   const events: string[] = [];
   const metadata: LevelMetadata[] = [];
@@ -45,11 +46,13 @@ const setup = (files: Record<string, unknown>, initialProgress: Progress = empty
       if (file.startsWith('slow-')) return new Promise((resolve) => pending.set(file, { resolve }));
       return Promise.resolve({ ok: false, status: 404, json: () => Promise.reject(new Error('no body')) });
     },
+    loadLevel: (level) => {
+      if (refuse) return false;
+      loaded.push(level);
+      return true;
+    },
     game: {
-      loadLevel: (level: CoreLevel) => { loaded.push(level); },
       restoreCheckpoint: (index: number) => { restored.push(index); return index < knownCheckpoints; },
-      getLevelName: () => loaded.at(-1)?.name ?? '',
-      getLevelDescription: () => '',
     },
     levels: () => LEVELS,
     assets,
@@ -70,6 +73,7 @@ const setup = (files: Record<string, unknown>, initialProgress: Progress = empty
   return {
     deps, assets, loaded, started, restored, events, metadata, pending,
     progress: () => progress,
+    refuseLevels: () => { refuse = true; },
     setKnownCheckpoints: (n: number) => { knownCheckpoints = n; },
   };
 };
@@ -117,6 +121,26 @@ describe('createLevelLoader', () => {
     expect(rig.events).toEqual(['target b', 'issues 1/0']);
     expect(rig.assets.backgroundLayers).toHaveLength(1);
     expect(rig.metadata).toEqual([{ id: 'b', name: 'Level B', description: '', author: 'Manifest Author' }]);
+  });
+
+  it('takes the name and description from the file, else from the manifest', async () => {
+    const { name: _name, ...nameless } = levelJson('unused');
+    const rig = setup({ 'a.json': { ...levelJson('  Padded  '), description: ' Words. ' }, 'b.json': nameless });
+    const { load } = createLevelLoader(rig.deps);
+    await load('a');
+    await load('b');
+    expect(rig.metadata.map(({ name, description }) => [name, description])).toEqual([['Padded', 'Words.'], ['Level B', '']]);
+  });
+
+  it('a level the simulation refuses is a failed load: nothing starts, and the previous geometry stays', async () => {
+    const rig = setup({ 'a.json': levelJson('A') });
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    rig.refuseLevels();
+    expect(await createLevelLoader(rig.deps).load('a')).toBe(true); // the latest load, ended with the default background
+    expect(rig.started).toEqual([]);
+    expect(rig.events).toEqual(['target a', 'no issues', 'issues 1/0']);
+    expect(rig.assets.platforms).toEqual([]);
+    expect(errors.mock.calls.flat().join(' ')).toMatch(/simulation refused the level/);
   });
 
   it('restores a saved checkpoint, forgets one the level no longer has, and forgets it on a restart', async () => {

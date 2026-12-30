@@ -103,7 +103,7 @@ const ReplaySettings = ({ levels, replays, onGhostMode, onImport, onRace }: Prop
         className="settings-code"
         rows={3}
         value={pasted}
-        placeholder="Paste a replay code (bv1.…)"
+        placeholder="Paste a replay code (bv2.…)"
         aria-label="Replay code to import"
         data-testid="replay-import"
         onChange={(e) => setPasted(e.target.value)}

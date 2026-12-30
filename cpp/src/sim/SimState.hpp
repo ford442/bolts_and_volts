@@ -22,7 +22,7 @@ constexpr std::uint32_t SIM_STATE_FORMAT = 1;
 // "BVst" read as a little-endian uint32: the first four bytes of every state.
 constexpr std::uint32_t SIM_STATE_MAGIC = 0x74735642u;
 
-// Bytes before the body: magic, SIM_STATE_FORMAT, SIM_VERSION (uint32 each), the level fingerprint (uint64), the body's
+// Bytes before the body: magic, SIM_STATE_FORMAT, SIM_VERSION (uint32 each), the level hash (uint64), the body's
 // length (uint32). All little-endian.
 constexpr std::size_t SIM_STATE_HEADER_SIZE = 24;
 
@@ -36,7 +36,7 @@ enum class StateLoad {
     Damaged,       // too short, not a state, or a body that does not decode for this level (counts, flags, indices)
     OtherFormat,   // another SIM_STATE_FORMAT
     OtherVersion,  // another SIM_VERSION
-    OtherLevel,    // captured on a level with another fingerprint
+    OtherLevel,    // captured on a level with another hash
 };
 
 #endif // SIM_STATE_HPP

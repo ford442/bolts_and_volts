@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <set>
@@ -20,8 +21,7 @@
 #include <string>
 #include <vector>
 
-#include "json.hpp"
-#include "level_reader.hpp"
+#include "level_files.hpp"
 #include "random_keys.hpp"
 #include "replay_codec.hpp"
 #include "sim/SimState.hpp"
@@ -211,20 +211,10 @@ const char* const CONTACTS = "cpp/src/sim/TriggerContacts.hpp";
 
 // --- Levels and ticks ---------------------------------------------------------------------------------------------
 
-struct Level {
-    std::string id;
-    LevelSpec spec;
-};
+using levelfiles::Level;
 
-// Every shipped level, as the golden replays read it (tests/replays/levels/<id>.json, in manifest order).
 std::vector<Level> shippedLevels() {
-    const Json manifest = Json::parse(readFile("public/levels/manifest.json"));
-    std::vector<Level> levels;
-    const Json& list = manifest["levels"];
-    for (std::size_t i = 0; i < list.size(); ++i) {
-        const std::string id = list.at(i)["id"].asString();
-        levels.push_back({id, levelreader::readLevelSpec(Json::parse(readFile(fs::path("tests/replays/levels") / (id + ".json"))))});
-    }
+    std::vector<Level> levels = levelfiles::all();
     REQUIRE(levels.size() >= 2);
     return levels;
 }
@@ -525,27 +515,27 @@ TEST_CASE("state: header, hash and a capture that does not depend on the buffer 
         CHECK(u32At(state, 0) == SIM_STATE_MAGIC);
         CHECK(u32At(state, 4) == SIM_STATE_FORMAT);
         CHECK(u32At(state, 8) == static_cast<std::uint32_t>(SIM_VERSION));
-        CHECK((static_cast<std::uint64_t>(u32At(state, 12)) | (static_cast<std::uint64_t>(u32At(state, 16)) << 32)) == sim.levelFingerprint());
+        CHECK((static_cast<std::uint64_t>(u32At(state, 12)) | (static_cast<std::uint64_t>(u32At(state, 16)) << 32)) == sim.levelHash());
         CHECK(u32At(state, 20) == state.bytes.size() - SIM_STATE_HEADER_SIZE);
         CHECK(sim.stateHash() == fnv1a64(state.bytes.data() + SIM_STATE_HEADER_SIZE, state.bytes.size() - SIM_STATE_HEADER_SIZE));
 
         SimState again;
         sim.captureState(again);
         CHECK(again.bytes == state.bytes);
-        CHECK(sim.levelFingerprint() == Simulation::fingerprintLevel(level.spec));
+        CHECK(sim.levelHash() == Simulation::hashLevel(level.spec));
     }
 
-    // The fingerprint tells levels apart, and a field the sim reads changes it.
-    std::set<std::uint64_t> fingerprints;
-    for (const Level& level : levels) fingerprints.insert(Simulation::fingerprintLevel(level.spec));
-    CHECK(fingerprints.size() == levels.size());
+    // The hash tells levels apart, and a field the sim reads changes it (level_tests.cpp checks every field).
+    std::set<std::uint64_t> hashes;
+    for (const Level& level : levels) hashes.insert(Simulation::hashLevel(level.spec));
+    CHECK(hashes.size() == levels.size());
     LevelSpec nudged = levels[0].spec;
     REQUIRE(!nudged.platforms.empty());
     nudged.platforms[0].size.x += 0.25f;
-    CHECK(Simulation::fingerprintLevel(nudged) != Simulation::fingerprintLevel(levels[0].spec));
+    CHECK(Simulation::hashLevel(nudged) != Simulation::hashLevel(levels[0].spec));
     nudged = levels[0].spec;
     nudged.camera.followY = !nudged.camera.followY;
-    CHECK(Simulation::fingerprintLevel(nudged) != Simulation::fingerprintLevel(levels[0].spec));
+    CHECK(Simulation::hashLevel(nudged) != Simulation::hashLevel(levels[0].spec));
 }
 
 TEST_CASE("state: a refused restore changes nothing and says why") {
@@ -597,7 +587,7 @@ TEST_CASE("state: a refused restore changes nothing and says why") {
     refused(bad, levels[0].spec.partner ? StateLoad::Ok : StateLoad::Damaged);
     CHECK(target.restoreState(nullptr, 0) == StateLoad::Damaged);
 
-    // Another level: refused by its fingerprint, even if the layout happened to fit.
+    // Another level: refused by its hash, even if the layout happened to fit.
     Simulation elsewhere;
     start(elsewhere, levels[1].spec);
     SimState other;
@@ -652,6 +642,72 @@ TEST_CASE("state: any single corrupted byte is refused without a trace, or resto
         CHECK(accepted > 0);
         CHECK(refusedCount > 0);
     }
+}
+
+TEST_CASE("state: whatever values a restored state holds, the simulation plays on") {
+    // Found by tests/native/fuzz/fuzz_state.cpp: a huge animation timer never finished counting down, and a counter at
+    // the end of its range overflowed. Every 4 bytes of a state in turn, as each of these numbers; the sanitizer build
+    // of this test sees the overflows.
+    const std::uint32_t EXTREMES[] = {
+        0x7F800000u,  // infinity
+        0xFF800000u,  // -infinity
+        0x7FC00000u,  // NaN
+        0x7149F2CAu,  // 1e30
+        0xF149F2CAu,  // -1e30
+        0x7FFFFFFFu,  // INT_MAX (and a NaN)
+        0x80000000u,  // INT_MIN, and -0
+    };
+    for (const Level& level : shippedLevels()) {
+        CAPTURE(level.id);
+        Simulation sim;
+        start(sim, level.spec);
+        for (int i = 0; i < 40; ++i) {
+            sim.handleInput(replay::inputOf(replay::RIGHT));
+            sim.update(replay::STEP);
+        }
+        SimState state;
+        sim.captureState(state);
+        int accepted = 0;
+        std::vector<SimEvent> events;
+        for (std::size_t at = SIM_STATE_HEADER_SIZE; at + 4 <= state.bytes.size(); ++at) {
+            for (const std::uint32_t value : EXTREMES) {
+                SimState changed = state;
+                for (std::size_t i = 0; i < 4; ++i) changed.bytes[at + i] = static_cast<std::uint8_t>(value >> (8 * i));
+                if (sim.restoreState(changed) != StateLoad::Ok) continue;
+                ++accepted;
+                for (int i = 0; i < 20; ++i) {  // long enough for a frame of the animation
+                    sim.handleInput(replay::inputOf(i < 10 ? replay::RIGHT | replay::JUMP : replay::ABILITY));
+                    sim.update(replay::STEP);
+                    sim.drainEvents(events);
+                }
+            }
+        }
+        CHECK(accepted > 500);
+    }
+}
+
+TEST_CASE("state: a restored body with a negative size and a huge speed takes no substep") {
+    // The other end of the float to int conversion: minimised from a fuzz_state crash (velocity.y and size.y of a dog).
+    const std::vector<Level> levels = shippedLevels();
+    Simulation sim;
+    start(sim, levels[0].spec);
+    SimState state;
+    sim.captureState(state);
+    const auto put = [&](std::size_t at, float value) {
+        std::uint8_t* bytes = &state.bytes[SIM_STATE_HEADER_SIZE + 4 + at];  // past the count of dogs: the first body
+        REQUIRE(at + 4 <= state.bytes.size() - SIM_STATE_HEADER_SIZE - 4);
+        std::uint32_t bits = 0;
+        std::memcpy(&bits, &value, sizeof bits);
+        for (std::size_t i = 0; i < 4; ++i) bytes[i] = static_cast<std::uint8_t>(bits >> (8 * i));
+    };
+    put(12, 1e28f);
+    put(20, -1.0f);
+    REQUIRE(sim.restoreState(state) == StateLoad::Ok);
+    REQUIRE(sim.player().velocity.y == 1e28f);
+    REQUIRE(sim.player().size.y == -1.0f);
+    const float before = sim.player().position.y;
+    sim.update(replay::STEP);
+    CHECK(sim.player().position.y == before);
 }
 
 TEST_CASE("state: restoring drops the events not yet drained") {

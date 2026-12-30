@@ -53,7 +53,7 @@ void Simulation::updateCollectibles(Dog& dog) {
         Collectible& collectible = collectibles_[i];
         if (collectible.collected || !touches(dog, collectible.position, collectible.size)) continue;
         collectible.collected = true;
-        if (!completed_) ++results_.collected;
+        if (!completed_) sim::countUp(results_.collected);
         emit(dog, SimEventType::Collected, static_cast<int>(i));
     }
 }

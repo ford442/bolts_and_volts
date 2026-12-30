@@ -1,5 +1,6 @@
 import type { ProgressStorage } from './session';
-import { decodeReplay, isFullRun, replayTicks, type Replay } from './replay';
+import type { CoreLevel } from '../lib/levelData';
+import { decodeReplay, encodeReplay, isFullRun, replayTicks, resolveReplay, type Replay } from './replay';
 
 /**
  * What is remembered about replays, in `localStorage` under its own key (progress stays as it is): per level the best
@@ -79,6 +80,24 @@ export const clearReplayStore = (storage: ProgressStorage | null): void => {
   } catch {
     // Nothing to clear if the store cannot be reached.
   }
+};
+
+/**
+ * Rewrite the runs stored for `levelId` as `bv1.` codes in today's format. Called when the level is loaded, the first
+ * moment its content is at hand to compare with. A code recorded on another version of the level stays as it is: it can
+ * no more be raced than a `bv2.` one of that version. Returns `store` itself when nothing changed.
+ */
+export const migrateStoredReplays = (store: ReplayStore, levelId: string, level: CoreLevel): ReplayStore => {
+  const migrated = (entries: Record<string, StoredReplay>): Record<string, StoredReplay> => {
+    const entry = entries[levelId];
+    const decoded = entry ? decodeReplay(entry.code) : null;
+    if (!decoded?.ok || !('legacyLevelHash' in decoded.replay)) return entries;
+    const resolved = resolveReplay(decoded.replay, { levelId, level });
+    return resolved.ok ? { ...entries, [levelId]: { ...entry, code: encodeReplay(resolved.replay) } } : entries;
+  };
+  const best = migrated(store.best);
+  const imported = migrated(store.imported);
+  return best === store.best && imported === store.imported ? store : { ...store, best, imported };
 };
 
 /**

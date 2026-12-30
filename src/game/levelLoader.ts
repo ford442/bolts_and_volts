@@ -31,10 +31,12 @@ type JsonResponse = { ok: boolean; status: number; json(): Promise<unknown> };
 
 export type LevelLoaderDeps = {
   fetch: (url: string) => Promise<JsonResponse>;
-  game: Pick<Game, 'loadLevel' | 'restoreCheckpoint' | 'getLevelName' | 'getLevelDescription'>;
+  /** Hand the level to the simulation (`loadSimLevel`); false when the module refuses it. */
+  loadLevel: (level: CoreLevel) => boolean;
+  game: Pick<Game, 'restoreCheckpoint'>;
   /** The manifest's levels, read at the start of each load. */
   levels: () => LevelManifestEntry[];
-  /** Mutated in place: geometry right after `game.loadLevel`, textures once they are loaded. */
+  /** Mutated in place: geometry right after `loadLevel`, textures once they are loaded. */
   assets: SceneAssets;
   loadBackgroundLayers: (configs: BackgroundLayerConfig[]) => Promise<BackgroundLayer[]>;
   loadDecorLayers: (configs: DecorConfig[]) => Promise<DecorLayers>;
@@ -96,7 +98,7 @@ export const createLevelLoader = (deps: LevelLoaderDeps) => {
       if (detail === undefined) console.error(full); else console.error(full, detail);
       deps.onIssues({ errors: 1, warnings: 0, first: full });
     };
-    // No `game.loadLevel`: the game keeps its previous level, and the assets keep its geometry.
+    // No `loadLevel`: the game keeps its previous level, and the assets keep its geometry.
     const fallBack = async (): Promise<boolean> => {
       const background = await deps.loadBackgroundLayers([DEFAULT_BACKGROUND_LAYER]);
       if (stale()) return false;
@@ -118,7 +120,7 @@ export const createLevelLoader = (deps: LevelLoaderDeps) => {
       const normalized = normalizeLevelData(levelObj);
       const { coreLevel } = normalized;
       const { game, assets } = deps;
-      game.loadLevel(coreLevel);
+      if (!deps.loadLevel(coreLevel)) throw new Error('the simulation refused the level: main.wasm and the scripts are of different builds');
       deps.onSimLevel(target.id);
       deps.onDialogue(normalized.dialogue);
       deps.playMusic(resolveMusicUrl(target));
@@ -142,8 +144,8 @@ export const createLevelLoader = (deps: LevelLoaderDeps) => {
       setTextures(backgroundLayers, decorLayers);
       deps.onMetadata({
         id: target.id,
-        name: game.getLevelName().trim() || target.name || target.id,
-        description: game.getLevelDescription().trim() || target.description || '',
+        name: coreLevel.name?.trim() || target.name || target.id,
+        description: coreLevel.description?.trim() || target.description || '',
         author: isRecord(levelObj) && typeof levelObj.author === 'string' ? levelObj.author : (target.author ?? ''),
       });
       return true;

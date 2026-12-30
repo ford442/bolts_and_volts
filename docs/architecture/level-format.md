@@ -7,13 +7,13 @@ Verified against the loaders as of this writing:
 - `src/lib/levelData.ts` — `normalizeLevelData`, `extractBackgroundLayerConfigs`, `extractDecorConfigs`
 - `src/game/levelAssets.ts` — `loadBackgroundLayers`, `loadDecorLayers`
 - `src/lib/levelManifest.ts` — `normalizeLevelManifest`
-- `cpp/src/Game.cpp` — `Game::loadLevel` (copies the already-normalized fields into a `LevelSpec` for `Simulation::loadLevel`, `cpp/src/sim/`, without checking them again)
+- `src/lib/levelEncoder.ts`, `cpp/src/sim/LevelReader.cpp` — the normalized level as bytes, written and read ([`level-blob.md`](./level-blob.md))
 
 ## How a level is loaded
 
 1. The level loader (`src/game/levelLoader.ts`) fetches `/levels/manifest.json`, then `/levels/<file>` for the selected entry.
 2. `normalizeLevelData` reads the JSON against the schema and splits it in two:
-   - **Core level** (`name`, `description`, `spawn`, `bounds`, `killY`, `camera`, `platforms` (with `oneWay` / `patrol`), `goals`, `checkpoints`, `hazards`, `payload`, `terminals`, `launchers`) is passed to C++ via `Game::loadLevel`. Only these whitelisted keys reach WASM, as plain numbers (C++ never parses JSON).
+   - **Core level** (`spawn`, `bounds`, `killY`, `camera`, `platforms` (with `oneWay` / `patrol`), `goals`, `checkpoints`, `hazards`, `payload`, `terminals`, `launchers`) is passed to C++ as a [level blob](./level-blob.md) (`Game::loadLevel`). Only these keys reach WASM, as plain numbers (C++ never parses JSON).
    - **TS-only data** (`backgroundLayers`, `decor`, per-platform `visual`, `author`) stays in the renderer/UI layer. C++ never sees it.
 3. Parsing is **lenient** (`parseLenient`): a malformed list entry is skipped and a malformed optional value is left out (so its default applies) rather than the level being rejected, so a broken level still boots. What reaches C++ is complete and finite.
 4. `validateLevel` (`src/lib/levelValidator.ts`) walks the same JSON against the same schema (messages come from hints attached to it; cross-field checks such as a spawn below `killY` are its own rules) and reports everything the loader dropped or defaulted. Each message has the form
@@ -37,7 +37,7 @@ The game has its own editor too: open `?edit=<level id>` (or **Edit level** in t
 
 | Field | Required | Type | Consumed by | Notes |
 |---|---|---|---|---|
-| `name` | no | string | C++ + UI | Defaults to `untitled-level` in C++; UI falls back to manifest `name`, then `id`. |
+| `name` | no | string | UI | Defaults to the manifest `name`, then `id`. |
 | `description` | no | string | C++ + UI | Falls back to manifest `description`. |
 | `author` | no | string | UI only | Shown as "by …". Falls back to manifest `author`. |
 | `spawn` | no* | `{x, y}` | C++ | *Without it the player keeps its default position — always set it. |

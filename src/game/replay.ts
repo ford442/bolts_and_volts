@@ -1,5 +1,7 @@
 import type { CoreLevel } from '../lib/levelData';
-import type { Game, InputState } from '../wasm/loader';
+import { encodeLevel } from '../lib/levelEncoder';
+import type { ByteHeap, Game, InputState } from '../wasm/loader';
+import { loadSimLevel, type LevelGame } from './simLevel';
 import { FIXED_STEP } from './timing';
 
 /**
@@ -15,7 +17,9 @@ import { FIXED_STEP } from './timing';
  */
 export const REPLAY_SIM_VERSION = 1;
 /** Text form: this prefix, then the base64url of the binary form. */
-export const REPLAY_PREFIX = 'bv1.';
+export const REPLAY_PREFIX = 'bv2.';
+/** The older text form: the same bytes, but the level hash in them is `legacyLevelHash`. Read, never written. */
+export const LEGACY_REPLAY_PREFIX = 'bv1.';
 /** Longest run a replay may hold (30 minutes): bounds the recorder's memory and the cost of verifying an import. */
 export const MAX_REPLAY_TICKS = 60 * 60 * 30;
 const MAX_LEVEL_ID_BYTES = 128;
@@ -70,12 +74,10 @@ const serialize = (value: unknown): string => {
 };
 
 /**
- * The level as the simulation reads it, as one canonical line of JSON: keys sorted, no spaces, no `name` and
- * `description` (the simulation never looks at them, so editing a blurb does not invalidate a replay). Everything that
- * can change a run (geometry, entities, `spawn`, `killY`, `camera`, ...) is in it. tests/replays/levels/ holds exactly
- * this text per level, which the native replay test parses and hashes.
+ * What `bv1.` replays hashed: the normalized level as one line of JSON, keys sorted, no spaces, no `name` and
+ * `description`. Frozen: it exists only to recognize the level of a `bv1.` code (`legacyLevelHash`).
  */
-export const canonicalLevelJson = (level: CoreLevel): string => {
+const canonicalLevelJson = (level: CoreLevel): string => {
   const rest: Record<string, unknown> = { ...level };
   delete rest.name;
   delete rest.description;
@@ -97,10 +99,17 @@ const fnv1a32 = (bytes: Uint8Array, length = bytes.length): number => {
   return hash >>> 0;
 };
 
-/** 16 lowercase hex digits: FNV-1a 64 of the canonical level text. Not a security measure, a "same level?" check. */
-export const hashLevelText = (text: string): string => fnv1a64(utf8(text)).toString(16).padStart(16, '0');
+const hex64 = (hash: bigint): string => hash.toString(16).padStart(16, '0');
 
-export const levelHash = (level: CoreLevel): string => hashLevelText(canonicalLevelJson(level));
+/**
+ * The level hash: FNV-1a 64 of the level blob, 16 lowercase hex digits. The blob is the level exactly as the simulation
+ * sees it, so the hash changes with anything that can change a run and with nothing else (not a name, not a digit past
+ * float32). The simulation computes the same value (`Game.levelHash()`). Not a security measure, a "same level?" check.
+ */
+export const levelHash = (level: CoreLevel): string => hex64(fnv1a64(encodeLevel(level)));
+
+/** The level hash inside a `bv1.` code. */
+export const legacyLevelHash = (level: CoreLevel): string => hex64(fnv1a64(utf8(canonicalLevelJson(level))));
 
 /**
  * A level can be recorded when its start is fixed. Without a `spawn` the player keeps whatever position and velocity the
@@ -125,6 +134,9 @@ export type Replay = {
   checkpoint: number | null;
   runs: ReplayRun[];
 };
+
+/** What a `bv1.` code holds: a replay that knows its level only by `legacyLevelHash`. `resolveReplay` makes it a `Replay`. */
+export type LegacyReplay = Omit<Replay, 'levelHash'> & { legacyLevelHash: string };
 
 export const replayTicks = (replay: Pick<Replay, 'runs'>): number => replay.runs.reduce((sum, run) => sum + run.length, 0);
 
@@ -280,10 +292,8 @@ const pushVarint = (out: number[], value: number): void => {
   out.push(rest);
 };
 
-const HASH_PATTERN = /^[0-9a-f]{16}$/;
-
 /**
- * `bv1.` + base64url of:
+ * `bv2.` + base64url of:
  *   varint simVersion · varint n + n bytes of UTF-8 level id · 8 bytes level hash (big endian) ·
  *   varint (checkpoint + 1, or 0 for the spawn) · varint run count · per run, varint ((length - 1) * 32 + bits) ·
  *   4 bytes FNV-1a 32 of everything before them (big endian).
@@ -318,14 +328,18 @@ export const encodeReplay = (replay: Replay): string => {
   return REPLAY_PREFIX + toBase64Url(out);
 };
 
-export type DecodeResult = { ok: true; replay: Replay } | { ok: false; error: string };
+export type DecodeResult = { ok: true; replay: Replay | LegacyReplay } | { ok: false; error: string };
 
 const fail = (error: string): DecodeResult => ({ ok: false, error });
 
-/** Reads what `encodeReplay` wrote (whitespace and line breaks anywhere are ignored). Never throws. */
+/**
+ * Reads what `encodeReplay` wrote (whitespace and line breaks anywhere are ignored), or a `bv1.` code, which gives a
+ * `LegacyReplay`. Never throws.
+ */
 export const decodeReplay = (text: string): DecodeResult => {
   const compact = text.replace(/\s+/g, '');
-  if (!compact.startsWith(REPLAY_PREFIX)) return fail('Not a replay code (it should start with "bv1.").');
+  const legacy = compact.startsWith(LEGACY_REPLAY_PREFIX);
+  if (!legacy && !compact.startsWith(REPLAY_PREFIX)) return fail('Not a replay code (it should start with "bv2.").');
   const bytes = fromBase64Url(compact.slice(REPLAY_PREFIX.length));
   if (!bytes || bytes.length < 4 + 2) return fail('The replay code is damaged (not valid base64url).');
   const bodyLength = bytes.length - 4;
@@ -359,8 +373,6 @@ export const decodeReplay = (text: string): DecodeResult => {
   pos += idLength;
   let hash = 0n;
   for (let i = 0; i < 8; i++) hash = (hash << 8n) | BigInt(bytes[pos++]);
-  const levelHashText = hash.toString(16).padStart(16, '0');
-  if (!HASH_PATTERN.test(levelHashText)) return fail('The replay code has a bad level hash.');
   const checkpointCode = varint();
   const runCount = varint();
   if (checkpointCode === null || runCount === null) return fail('The replay code is truncated.');
@@ -377,7 +389,8 @@ export const decodeReplay = (text: string): DecodeResult => {
     runs.push({ bits, length });
   }
   if (pos !== bodyLength) return fail('The replay code has extra data after its last run.');
-  return { ok: true, replay: { simVersion, levelId, levelHash: levelHashText, checkpoint: checkpointCode === 0 ? null : checkpointCode - 1, runs } };
+  const run = { simVersion, levelId, checkpoint: checkpointCode === 0 ? null : checkpointCode - 1, runs };
+  return { ok: true, replay: legacy ? { ...run, legacyLevelHash: hex64(hash) } : { ...run, levelHash: hex64(hash) } };
 };
 
 // --- Compatibility and playback -----------------------------------------------------------------------------
@@ -395,8 +408,29 @@ export const replayProblem = (
   return null;
 };
 
-/** What a replay needs from a `Game`; a fresh one (or any, `loadLevel` resets it). */
-export type ReplayGame = Pick<Game, 'loadLevel' | 'restoreCheckpoint' | 'handleInput' | 'update' | 'setLevelCompleteCallback'>;
+export type ResolvedReplay = { ok: true; replay: Replay } | { ok: false; error: string };
+
+/**
+ * A decoded replay, checked against the level it is about to be played on: ready to play, or why it cannot be. A
+ * `bv1.` replay is migrated here, where the level is at hand: when the level is the one it was recorded on (the old hash
+ * of it matches), it becomes the same run with today's hash.
+ */
+export const resolveReplay = (replay: Replay | LegacyReplay, expected: { levelId: string; level: CoreLevel; simVersion?: number }): ResolvedReplay => {
+  const hash = levelHash(expected.level);
+  let current: Replay;
+  if ('legacyLevelHash' in replay) {
+    const { legacyLevelHash: recordedOn, ...run } = replay;
+    // Another level (or this one, changed): no hash, which matches nothing, so the check below says so.
+    current = { ...run, levelHash: recordedOn === legacyLevelHash(expected.level) ? hash : '' };
+  } else {
+    current = replay;
+  }
+  const problem = replayProblem(current, { levelId: expected.levelId, levelHash: hash, simVersion: expected.simVersion });
+  return problem === null ? { ok: true, replay: current } : { ok: false, error: problem };
+};
+
+/** What a replay needs from a `Game`; a fresh one (or any, a load resets it). */
+export type ReplayGame = LevelGame & Pick<Game, 'restoreCheckpoint' | 'handleInput' | 'update' | 'setLevelCompleteCallback'>;
 
 export type MissionCounts = { ticks: number; respawns: number; collected: number; collectibles: number };
 
@@ -405,15 +439,15 @@ export type PlayResult =
   | { completed: false; ticks: number; reason: string };
 
 /**
- * Start `game` on `level` the way a run starts (`loadLevel`, then the checkpoint the replay began from) and play
+ * Start `game` (of `module`) on `level` the way a run starts (the load, then the checkpoint the replay began from) and play
  * the replay's keys tick by tick (`handleInput`, `update(1/60)`, the loop's own order), until the level completes or
  * the keys run out. `onTick(game)` runs after each tick, for a caller that wants to read the game as it goes.
  * Replaces the game's level-complete callback.
  */
-export const playReplay = (game: ReplayGame, level: CoreLevel, replay: Replay, onTick?: (tick: number) => void): PlayResult => {
+export const playReplay = (module: ByteHeap, game: ReplayGame, level: CoreLevel, replay: Replay, onTick?: (tick: number) => void): PlayResult => {
   const done: { results: MissionCounts | null } = { results: null };
   game.setLevelCompleteCallback((r) => { done.results = { ticks: r.ticks, respawns: r.respawns, collected: r.collected, collectibles: r.collectibles }; });
-  game.loadLevel(level);
+  if (!loadSimLevel(module, game, level)) return { completed: false, ticks: 0, reason: 'The simulation refused the level.' };
   if (replay.checkpoint !== null && !game.restoreCheckpoint(replay.checkpoint)) {
     return { completed: false, ticks: 0, reason: `The level has no checkpoint ${replay.checkpoint}.` };
   }
