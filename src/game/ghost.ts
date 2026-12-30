@@ -1,6 +1,7 @@
 import type { CoreLevel } from '../lib/levelData';
 import type { Game, GameModule } from '../wasm/loader';
 import { bitsToInput, ReplayCursor, type Replay } from './replay';
+import { loadSimLevel } from './simLevel';
 import { createFrameState, readFrame, viewFrame, type FrameState } from './snapshot';
 import { FIXED_STEP } from './timing';
 
@@ -28,11 +29,10 @@ export class Ghost {
    * clock, and a run resumed from a checkpoint has none). Returns false when it cannot race it.
    */
   start(level: CoreLevel, replay: Replay): boolean {
-    if (replay.checkpoint !== null) {
+    if (replay.checkpoint !== null || !loadSimLevel(this.module, this.game, level)) {
       this.stop();
       return false;
     }
-    this.game.loadLevel(level);
     this.cursor = new ReplayCursor(replay.runs);
     this.running = true;
     return true;

@@ -14,7 +14,7 @@
 
 namespace replay {
 
-constexpr const char* PREFIX = "bv1.";
+constexpr const char* PREFIX = "bv2.";
 constexpr int MAX_TICKS = 60 * 60 * 30;
 constexpr std::size_t MAX_LEVEL_ID_BYTES = 128;
 

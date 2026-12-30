@@ -2,11 +2,12 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { INPUT_BIT, ReplayRecorder, bitsToInput, fnv1a64 } from '../../src/game/replay';
-import { restoreSimState, saveSimState, type StateGame, type StateHeap } from '../../src/game/simState';
+import { loadSimLevel } from '../../src/game/simLevel';
+import { restoreSimState, saveSimState, type StateGame } from '../../src/game/simState';
 import { createFrameState, readFrame, viewFrame } from '../../src/game/snapshot';
 import { normalizeLevelData } from '../../src/lib/levelData';
 import { normalizeLevelManifest } from '../../src/lib/levelManifest';
-import type { Game, GameModule } from '../../src/wasm/loader';
+import type { ByteHeap, Game, GameModule } from '../../src/wasm/loader';
 import { loadNodeWasm, readLevelFile, wasmBuilt } from './wasmHarness';
 
 /**
@@ -53,7 +54,7 @@ const tick = (game: Game, bits: number): void => {
 
 describe('saveSimState / restoreSimState (fake module)', () => {
   const fake = () => {
-    const heap: StateHeap & { HEAPU8: Uint8Array } = { HEAPU8: new Uint8Array(64) };
+    const heap: ByteHeap & { HEAPU8: Uint8Array } = { HEAPU8: new Uint8Array(64) };
     const loaded: number[][] = [];
     const game: StateGame = {
       saveState: () => {
@@ -116,7 +117,7 @@ describe.skipIf(!wasmBuilt)('saved states (real WASM)', () => {
 
   it('a state is its header and a body whose FNV-1a 64 is stateHash()', () => {
     const game = newGame();
-    game.loadLevel(coreLevel(manifest[0].file));
+    loadSimLevel(module, game, coreLevel(manifest[0].file));
     for (const bits of randomKeys(3, 120)) tick(game, bits);
     const state = saveSimState(module, game);
     const view = new DataView(state.buffer, state.byteOffset, state.byteLength);
@@ -134,7 +135,7 @@ describe.skipIf(!wasmBuilt)('saved states (real WASM)', () => {
     const keys = randomKeys(2024, TICKS);
 
     const original = newGame();
-    original.loadLevel(level);
+    loadSimLevel(module, original, level);
     const hashes = [original.stateHash()];
     const states = new Map<number, Uint8Array>();
     keys.forEach((bits, t) => {
@@ -145,7 +146,7 @@ describe.skipIf(!wasmBuilt)('saved states (real WASM)', () => {
 
     // Another Game, worn on this level with other keys, and the original itself (now at the end of the run).
     const other = newGame();
-    other.loadLevel(level);
+    loadSimLevel(module, other, level);
     for (const bits of randomKeys(99, 400)) tick(other, bits);
 
     for (const k of captureAt) {
@@ -169,9 +170,9 @@ describe.skipIf(!wasmBuilt)('saved states (real WASM)', () => {
 
   it('refuses a state of another level, or a damaged one, and changes nothing', () => {
     const first = newGame();
-    first.loadLevel(coreLevel(manifest[0].file));
+    loadSimLevel(module, first, coreLevel(manifest[0].file));
     const second = newGame();
-    second.loadLevel(coreLevel(manifest[1].file));
+    loadSimLevel(module, second, coreLevel(manifest[1].file));
     for (const bits of randomKeys(8, 90)) tick(second, bits);
     const before = second.stateHash();
 
@@ -185,7 +186,7 @@ describe.skipIf(!wasmBuilt)('saved states (real WASM)', () => {
 
   it('a restore drops the particles of the timeline it leaves', () => {
     const game = newGame();
-    game.loadLevel(coreLevel(manifest[0].file));
+    loadSimLevel(module, game, coreLevel(manifest[0].file));
     const state = saveSimState(module, game);
     const frame = createFrameState();
     const particles = (): number => {

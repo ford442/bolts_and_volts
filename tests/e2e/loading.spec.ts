@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { routeWasmStub, wasmStubSource } from './wasmStub';
+import { hashOf, routeWasmStub, stubLevel, wasmStubSource } from './wasmStub';
 
 const MANIFEST = {
   levels: [
@@ -81,10 +81,12 @@ test.describe('audio and start-up', () => {
 });
 
 test.describe('overlapping level loads', () => {
+  const hashWithKillY = (killY: number) => hashOf({ ...stubLevel({ levelName: 'unused' }), killY });
+
   test('a slow earlier switch cannot overwrite the level picked after it', async ({ page }) => {
     await routeWasmStub(page, { levelName: 'unused' }, {
       manifest: MANIFEST,
-      levels: { 'a.json': { name: 'Alpha' }, 'b.json': { name: 'Beta (slow)', delayMs: 1500 }, 'c.json': { name: 'Gamma' } },
+      levels: { 'a.json': { name: 'Alpha', killY: -11 }, 'b.json': { name: 'Beta (slow)', killY: -12, delayMs: 1500 }, 'c.json': { name: 'Gamma', killY: -13 } },
     });
     await page.goto('/');
     await onLevel(page, 'a');
@@ -103,13 +105,13 @@ test.describe('overlapping level loads', () => {
     await expect(page.getByText('Gamma', { exact: true })).toBeVisible();
     await expect(page.getByText('Beta (slow)')).toHaveCount(0);
     // The simulation was never given the superseded level.
-    expect(await page.evaluate(() => window.__stub.loaded)).toEqual(['Alpha', 'Gamma']);
+    expect(await page.evaluate(() => window.__stub.loaded)).toEqual([hashWithKillY(-11), hashWithKillY(-13)]);
   });
 
   test('switching back and forth quickly ends on the last one picked', async ({ page }) => {
     await routeWasmStub(page, { levelName: 'unused' }, {
       manifest: MANIFEST,
-      levels: { 'a.json': { name: 'Alpha' }, 'b.json': { name: 'Beta', delayMs: 800 }, 'c.json': { name: 'Gamma', delayMs: 300 } },
+      levels: { 'a.json': { name: 'Alpha', killY: -11 }, 'b.json': { name: 'Beta', killY: -12, delayMs: 800 }, 'c.json': { name: 'Gamma', killY: -13, delayMs: 300 } },
     });
     await page.goto('/');
     await onLevel(page, 'a');
@@ -121,8 +123,7 @@ test.describe('overlapping level loads', () => {
     await page.waitForTimeout(600);
     await onLevel(page, 'b');
     await expect(page.getByText('Beta', { exact: true })).toBeVisible();
-    const names = await page.evaluate(() => window.__stub.loaded);
-    expect(names[names.length - 1]).toBe('Beta');
+    expect(await page.evaluate(() => window.__stub.loaded.at(-1))).toBe(hashWithKillY(-12));
   });
 });
 
