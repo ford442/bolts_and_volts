@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "../Types.hpp"
+#include "LevelBlob.hpp"
 #include "PlatformGrid.hpp"
 #include "SimEvent.hpp"
 #include "SimState.hpp"
@@ -30,8 +31,8 @@ struct LevelBounds { Vec2 min; Vec2 max; };
 
 struct CameraTuning {
     bool followY = false;           // false: the camera only follows X (y stays 0)
-    float verticalDeadzone = 0.75f;
-    float lookAheadY = 0.8f;
+    float verticalDeadzone = LevelBlob::DEFAULT_CAMERA_VERTICAL_DEADZONE;
+    float lookAheadY = LevelBlob::DEFAULT_CAMERA_LOOK_AHEAD_Y;
 };
 
 // A level as already-parsed numbers (JSON stays on the TypeScript side; Game::loadLevel copies these out of the
