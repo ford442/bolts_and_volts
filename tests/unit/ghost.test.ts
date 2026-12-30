@@ -10,18 +10,19 @@ const replay = (over: Partial<Replay> = {}): Replay => ({
   simVersion: 1, levelId: 'a', levelHash: '0'.repeat(16), checkpoint: null, runs: [{ bits: 2, length: 2 }, { bits: 4, length: 1 }], ...over,
 });
 
-const fakeModule = () => {
+const fakeModule = (accepts = true) => {
   const log: string[] = [];
   const heap = new Float32Array(FRAME.HEADER_SIZE);
   const game = {
-    loadLevel: () => log.push('load'),
+    levelBuffer: () => 0,
+    loadLevel: () => { log.push('load'); return accepts; },
     handleInput: (input: Parameters<typeof inputToBits>[0]) => log.push(`input ${inputToBits(input)}`),
     update: () => log.push('update'),
     captureFrame: () => { log.push('capture'); return FRAME.HEADER_SIZE; },
     framePtr: () => 0,
     delete: () => log.push('delete'),
   };
-  const module = { HEAPF32: heap, Game: function Game() { return game; } } as unknown as GameModule;
+  const module = { HEAPF32: heap, HEAPU8: new Uint8Array(1024), Game: function Game() { return game; } } as unknown as GameModule;
   return { module, log };
 };
 
@@ -73,6 +74,13 @@ describe('Ghost', () => {
     expect(ghost.start(level, replay({ checkpoint: 0 }))).toBe(false);
     expect(ghost.active).toBe(false);
     expect(log).toEqual([]);
+  });
+
+  it('will not race on a level the simulation refuses', () => {
+    const { module } = fakeModule(false);
+    const ghost = new Ghost(module);
+    expect(ghost.start(level, replay())).toBe(false);
+    expect(ghost.active).toBe(false);
   });
 
   it('releases the second game on dispose', () => {

@@ -1,4 +1,5 @@
-// Regenerates tests/replays/<id>.replay from the scripted solutions (tests/native/solutions.hpp). Built and run by
+// Regenerates tests/replays/<id>.replay from the scripted solutions (tests/native/solutions.hpp), and its state-hash
+// trace tests/replays/<id>.trace (state_trace.hpp). Built and run by
 // scripts/record-replays.sh (`npm run record:replays`) from the repository root, after `npm run gen:replay-levels`.
 //
 //   record_replays [levelId ...]      record those levels (default: all of them)
@@ -10,26 +11,14 @@
 #include <cstdio>
 #include <fstream>
 #include <iostream>
-#include <sstream>
 #include <string>
 #include <vector>
 
-#include "level_reader.hpp"
+#include "level_files.hpp"
 #include "replay_codec.hpp"
 #include "solutions.hpp"
+#include "state_trace.hpp"
 #include "sim/SimVersion.hpp"
-
-namespace {
-
-std::string readFile(const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) throw std::runtime_error("cannot read " + path + " (run `npm run gen:replay-levels` first, from the repository root)");
-    std::ostringstream text;
-    text << in.rdbuf();
-    return text.str();
-}
-
-}  // namespace
 
 int main(int argc, char** argv) {
     std::vector<std::string> wanted;
@@ -38,13 +27,12 @@ int main(int argc, char** argv) {
     for (const solutions::Solution& solution : solutions::all()) {
         if (!wanted.empty() && std::find(wanted.begin(), wanted.end(), solution.id) == wanted.end()) continue;
         try {
-            const std::string levelText = readFile(std::string("tests/replays/levels/") + solution.id + ".json");
-            const LevelSpec level = levelreader::readLevelSpec(Json::parse(levelText));
+            const LevelSpec level = levelfiles::load(solution.id).spec;
             Bot bot(level);
             solution.solve(bot, level);
             if (!bot.completed) throw std::runtime_error("the plan ended without reaching the goal");
 
-            replay::Replay recording = bot.toReplay(SIM_VERSION, solution.id, replay::fnv1a64(levelText));
+            replay::Replay recording = bot.toReplay(SIM_VERSION, solution.id, Simulation::hashLevel(level));
             // Drop what came after the completing tick.
             int left = bot.completedAtTick;
             std::vector<replay::Run> trimmed;
@@ -66,6 +54,11 @@ int main(int argc, char** argv) {
                 << " collected=" << result.results.collected << "/" << result.results.collectibles << "\n";
             out << "# level=" << replay::hashHex(recording.levelHash) << " sim=" << SIM_VERSION << " input-ticks=" << replay::ticksOf(recording) << "\n";
             out << replay::encode(recording) << "\n";
+            const std::vector<statetrace::Point> trace = statetrace::record(level, recording);
+            const std::string tracePath = std::string("tests/replays/") + solution.id + ".trace";
+            std::ofstream traceOut(tracePath, std::ios::binary);
+            traceOut << statetrace::format(solution.id, trace);
+
             std::printf("%-12s ticks=%d respawns=%d collected=%d/%d (%d input ticks) -> %s\n", solution.id, result.results.ticks,
                         result.results.respawns, result.results.collected, result.results.collectibles, replay::ticksOf(recording), path.c_str());
         } catch (const std::exception& error) {

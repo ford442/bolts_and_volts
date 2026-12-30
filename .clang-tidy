@@ -5,6 +5,7 @@ Checks: >
   performance-*,
   -bugprone-easily-swappable-parameters,
   -bugprone-narrowing-conversions,
-  -performance-avoid-endl
+  -performance-avoid-endl,
+  -performance-enum-size
 HeaderFilterRegex: 'cpp/src/.*'
 WarningsAsErrors: ''

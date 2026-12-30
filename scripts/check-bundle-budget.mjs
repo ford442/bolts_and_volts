@@ -1,6 +1,7 @@
 // Size budget for the production JS and WASM (dist/assets), next to `check:assets` (which budgets public/).
 // Run after `npm run build`: `npm run check:bundle`. Limits sit about 10% over today's sizes (main chunk 319 kB / 104 kB gzip,
-// lazy editor 48 kB, wasm 86 kB): a PR that blows one should say why and raise the number here.
+// lazy editor 48 kB, wasm 96 kB / 37 kB gzip): a PR that blows one should say why and raise the number here. The wasm went
+// from 84 to 96 kB with saved states (capture, restore and hash of the simulation state, cpp/src/sim/SimState.cpp).
 import { readdirSync, readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 
@@ -11,7 +12,7 @@ const budgets = [
   ['game runtime chunk', /^main-.*\.js$/, 30 * KB, 12 * KB],
   ['level editor (lazy)', /^LevelEditor-.*\.js$/, 56 * KB, 20 * KB],
   ['level share decoder (lazy)', /^levelShare-.*\.js$/, 6 * KB, 3 * KB],
-  ['wasm', /\.wasm$/, 96 * KB, 40 * KB],
+  ['wasm', /\.wasm$/, 106 * KB, 41 * KB],
 ];
 const TOTAL_JS = 480 * KB;
 

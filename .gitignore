@@ -41,5 +41,6 @@ src/wasm/main.wasm
 
 # Emscripten SDK
 emsdk/
+emsdk-cache/
 compile_commands.json
 __pycache__/

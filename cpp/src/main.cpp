@@ -8,8 +8,6 @@ EMSCRIPTEN_BINDINGS(WASM_Venture) {
     emscripten::register_type<LevelCompleteCallback>("(results: MissionResults) => void");
     emscripten::register_type<CheckpointCallback>("(index: number) => void");
     emscripten::register_type<DialogueCallback>("(index: number) => void");
-    // Narrowed to CoreLevel by src/wasm/loader.ts (the generated file cannot import it).
-    emscripten::register_type<LevelValue>("object");
 
     emscripten::value_object<InputState>("InputState")
         .field("left", &InputState::left)
@@ -32,13 +30,18 @@ EMSCRIPTEN_BINDINGS(WASM_Venture) {
         .function("handleInput", &Game::handleInput)
         .function("captureFrame", &Game::captureFrame)
         .function("framePtr", &Game::framePtr)
-        .function("getLevelName", &Game::getLevelName)
-        .function("getLevelDescription", &Game::getLevelDescription)
         .function("setSoundCallback", &Game::setSoundCallback)
+        .function("levelBuffer", &Game::levelBuffer)
         .function("loadLevel", &Game::loadLevel)
+        .function("levelHash", &Game::levelHash)
         .function("setLevelCompleteCallback", &Game::setLevelCompleteCallback)
         .function("setCheckpointCallback", &Game::setCheckpointCallback)
         .function("restoreCheckpoint", &Game::restoreCheckpoint)
         .function("setDialogueCallback", &Game::setDialogueCallback)
-        .function("getResults", &Game::getResults);
+        .function("getResults", &Game::getResults)
+        .function("saveState", &Game::saveState)
+        .function("statePtr", &Game::statePtr)
+        .function("stateBuffer", &Game::stateBuffer)
+        .function("loadState", &Game::loadState)
+        .function("stateHash", &Game::stateHash);
 }

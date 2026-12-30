@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CoreLevel } from '../../src/lib/levelData';
+import { encodeLevel } from '../../src/lib/levelEncoder';
 import type { InputState } from '../../src/wasm/loader';
 import {
   INPUT_BIT,
@@ -7,7 +8,6 @@ import {
   ReplayCursor,
   ReplayRecorder,
   bitsToInput,
-  canonicalLevelJson,
   decodeReplay,
   encodeReplay,
   fnv1a64,
@@ -63,8 +63,10 @@ describe('level hash', () => {
   it('ignores key order, name and description', () => {
     const a = level();
     const b: CoreLevel = { goals: a.goals, platforms: a.platforms, spawn: a.spawn, description: 'other', name: 'Renamed' };
-    expect(canonicalLevelJson(a)).toBe(canonicalLevelJson(b));
     expect(levelHash(a)).toBe(levelHash(b));
+  });
+  it('is the FNV-1a 64 of the level blob', () => {
+    expect(levelHash(level())).toBe(fnv1a64(encodeLevel(level())).toString(16).padStart(16, '0'));
   });
   it('changes with anything the simulation can see', () => {
     const base = levelHash(level());
@@ -78,10 +80,6 @@ describe('level hash', () => {
     expect(fnv1a64(new TextEncoder().encode('a'))).toBe(0xaf63dc4c8601ec8cn);
     expect(fnv1a64(new TextEncoder().encode('foobar'))).toBe(0x85944171f73967e8n);
   });
-  it('writes compact sorted JSON, keeps -0 and drops undefined', () => {
-    const text = canonicalLevelJson({ platforms: [{ position: { x: -0, y: 1.5 }, size: { x: 2, y: 0.2 }, oneWay: true }], killY: undefined });
-    expect(text).toBe('{"platforms":[{"oneWay":true,"position":{"x":-0,"y":1.5},"size":{"x":2,"y":0.2}}]}');
-  });
   it('a level without a spawn cannot be recorded', () => {
     expect(isReplayable(level())).toBe(true);
     expect(isReplayable(level({ spawn: undefined }))).toBe(false);
@@ -92,11 +90,10 @@ describe('encode and decode', () => {
   it('round-trips, and the text is the canonical form', () => {
     const replay = sample();
     const text = encodeReplay(replay);
-    expect(text.startsWith('bv1.')).toBe(true);
-    expect(text).toMatch(/^bv1\.[A-Za-z0-9_-]+$/);
+    expect(text).toMatch(/^bv2\.[A-Za-z0-9_-]+$/);
     const decoded = decodeReplay(text);
     expect(decoded).toEqual({ ok: true, replay });
-    if (decoded.ok) expect(encodeReplay(decoded.replay)).toBe(text);
+    if (decoded.ok && 'levelHash' in decoded.replay) expect(encodeReplay(decoded.replay)).toBe(text);
   });
   it('merges adjacent runs with equal keys and drops empty ones', () => {
     const split: Replay = { ...sample(), runs: [{ bits: 2, length: 5 }, { bits: 2, length: 0 }, { bits: 2, length: 5 }, { bits: 0, length: 1 }] };
@@ -125,7 +122,7 @@ describe('encode and decode', () => {
   it('rejects a damaged code with a reason, never throws', () => {
     const text = encodeReplay(sample());
     const flipped = `${text.slice(0, 12)}${text[12] === 'A' ? 'B' : 'A'}${text.slice(13)}`;
-    const cases = ['', 'hello', 'bv1.', 'bv1.!!!!', 'bv1.A', text.slice(0, text.length - 3), `${text}AAAA`, flipped, text.replace('bv1.', 'bv2.')];
+    const cases = ['', 'hello', 'bv2.', 'bv2.!!!!', 'bv2.A', 'bv1.', 'bv1.!!!!', text.slice(0, text.length - 3), `${text}AAAA`, flipped, text.replace('bv2.', 'bv3.')];
     for (const bad of cases) {
       const result = decodeReplay(bad);
       expect(result.ok, bad).toBe(false);
@@ -139,7 +136,7 @@ describe('encode and decode', () => {
   });
   it('matches an encoding made independently (Python, from the spec): the same bytes in both directions', () => {
     const replay: Replay = { simVersion: 1, levelId: 'a', levelHash: '0123456789abcdef', checkpoint: 2, runs: [{ bits: 2, length: 3 }, { bits: 6, length: 1 }] };
-    const text = 'bv1.AQFhASNFZ4mrze8DAkIGZHJbLw';
+    const text = 'bv2.AQFhASNFZ4mrze8DAkIGZHJbLw';
     expect(encodeReplay(replay)).toBe(text);
     expect(decodeReplay(text)).toEqual({ ok: true, replay });
   });
@@ -241,7 +238,8 @@ const fakeGame = (completeAfter: number | null, hasCheckpoint = true) => {
   let onComplete: ((r: { ticks: number; respawns: number; collected: number; collectibles: number }) => void) | null = null;
   const game: ReplayGame = {
     setLevelCompleteCallback: (cb) => { onComplete = cb; },
-    loadLevel: () => { calls.push('load'); ticks = 0; },
+    levelBuffer: () => 0,
+    loadLevel: () => { calls.push('load'); ticks = 0; return true; },
     restoreCheckpoint: (index) => { calls.push(`restore ${index}`); return hasCheckpoint; },
     handleInput: (input) => { calls.push('input'); inputs.push({ ...input }); },
     update: (dt) => {
@@ -253,25 +251,27 @@ const fakeGame = (completeAfter: number | null, hasCheckpoint = true) => {
   return { game, calls, inputs };
 };
 
+const heap = { HEAPU8: new Uint8Array(1024) };
+
 describe('playReplay', () => {
   it('loads, then plays handleInput + update(1/60) per tick, in order', () => {
     const { game, calls, inputs } = fakeGame(null);
-    const result = playReplay(game, level(), { ...sample(), runs: [{ bits: INPUT_BIT.right, length: 2 }, { bits: INPUT_BIT.swap, length: 1 }] });
+    const result = playReplay(heap, game, level(), { ...sample(), runs: [{ bits: INPUT_BIT.right, length: 2 }, { bits: INPUT_BIT.swap, length: 1 }] });
     expect(calls).toEqual(['load', 'input', `update ${1 / 60}`, 'input', `update ${1 / 60}`, 'input', `update ${1 / 60}`]);
     expect(inputs.map(inputToBits)).toEqual([2, 2, 16]);
     expect(result).toEqual({ completed: false, ticks: 3, reason: expect.stringMatching(/ends before/) });
   });
   it('stops when the level completes and reports what the game counted', () => {
     const { game, inputs } = fakeGame(5);
-    const result = playReplay(game, level(), sample());
+    const result = playReplay(heap, game, level(), sample());
     expect(inputs).toHaveLength(5);
     expect(result).toEqual({ completed: true, ticks: 5, results: { ticks: 5, respawns: 1, collected: 2, collectibles: 3 } });
   });
   it('restores the checkpoint the run started from, and fails when the level has none', () => {
     const ok = fakeGame(1);
-    expect(playReplay(ok.game, level(), { ...sample(), checkpoint: 2 }).completed).toBe(true);
+    expect(playReplay(heap, ok.game, level(), { ...sample(), checkpoint: 2 }).completed).toBe(true);
     expect(ok.calls.slice(0, 2)).toEqual(['load', 'restore 2']);
     const missing = fakeGame(1, false);
-    expect(playReplay(missing.game, level(), { ...sample(), checkpoint: 2 })).toEqual({ completed: false, ticks: 0, reason: expect.stringMatching(/no checkpoint 2/) });
+    expect(playReplay(heap, missing.game, level(), { ...sample(), checkpoint: 2 })).toEqual({ completed: false, ticks: 0, reason: expect.stringMatching(/no checkpoint 2/) });
   });
 });

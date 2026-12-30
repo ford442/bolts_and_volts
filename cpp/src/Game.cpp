@@ -1,140 +1,10 @@
 #include "Game.hpp"
 #include <algorithm>
-
-using emscripten::val;
+#include "sim/LevelReader.hpp"
 
 namespace {
 
-// The level arrives normalized (`normalizeLevelData` in src/lib/levelData.ts, reading the schema in levelSchema.ts):
-// every entry is complete, every number finite, and an optional field is absent rather than invalid. So nothing here
-// checks types again or skips entries; it only copies. Targets (plates, terminals) are door and hazard ids, resolved
-// by the simulation.
-
-bool has(const val& object, const char* key) {
-    return object.hasOwnProperty(key);
-}
-
-Vec2 vec2(const val& object) {
-    return { object["x"].as<float>(), object["y"].as<float>() };
-}
-
-// `level[key]`, an array, read entry by entry; absent: empty.
-template <typename T, typename Read>
-std::vector<T> readList(const val& level, const char* key, Read read) {
-    std::vector<T> out;
-    if (!has(level, key)) return out;
-    const val list = level[key];
-    const unsigned length = list["length"].as<unsigned>();
-    out.reserve(length);
-    for (unsigned i = 0; i < length; ++i) out.push_back(read(list[i]));
-    return out;
-}
-
-// `{ position, size }`: a goal or checkpoint box.
-Platform readBox(const val& entry) {
-    Platform box{};
-    box.position = vec2(entry["position"]);
-    box.size = vec2(entry["size"]);
-    return box;
-}
-
-bool flag(const val& entry, const char* key) {
-    return has(entry, key) && entry[key].isTrue();
-}
-
-std::string readString(const val& object, const char* key, const char* fallback) {
-    return has(object, key) ? object[key].as<std::string>() : fallback;
-}
-
-// `{ position, size, oneWay?: true, breakable?: true, patrol?: { x0, y0, x1, y1, speed } }`.
-Platform readPlatform(const val& entry) {
-    Platform platform = readBox(entry);
-    platform.oneWay = flag(entry, "oneWay");
-    platform.breakable = flag(entry, "breakable");
-    if (has(entry, "patrol")) {
-        const val patrol = entry["patrol"];
-        platform.patrol = PlatformPatrol{
-            { patrol["x0"].as<float>(), patrol["y0"].as<float>() },
-            { patrol["x1"].as<float>(), patrol["y1"].as<float>() },
-            patrol["speed"].as<float>(),
-        };
-    }
-    return platform;
-}
-
-// `{ position, size, velocity }`.
-Launcher readLauncher(const val& entry) {
-    const Platform box = readBox(entry);
-    return { box.position, box.size, vec2(entry["velocity"]) };
-}
-
-// `{ id?, position, size, patrol?: { x0, x1, speed } }`; without a patrol the hazard is static.
-Hazard readHazard(const val& entry) {
-    const Platform box = readBox(entry);
-    Hazard hazard{};
-    hazard.id = readString(entry, "id", "");
-    hazard.position = box.position;
-    hazard.size = box.size;
-    hazard.x0 = hazard.x1 = hazard.position.x;
-    if (has(entry, "patrol")) {
-        const val patrol = entry["patrol"];
-        hazard.x0 = patrol["x0"].as<float>();
-        hazard.x1 = patrol["x1"].as<float>();
-        hazard.speed = patrol["speed"].as<float>();
-    }
-    return hazard;
-}
-
-// `{ position, size, target? }` (the normalizer turns a legacy `disablesHazard` index into a hazard id).
-Terminal readTerminal(const val& entry) {
-    const Platform box = readBox(entry);
-    Terminal terminal{};
-    terminal.position = box.position;
-    terminal.size = box.size;
-    terminal.target = readString(entry, "target", "");
-    return terminal;
-}
-
-// `{ id, position, size }`.
-Door readDoor(const val& entry) {
-    const Platform box = readBox(entry);
-    return Door{entry["id"].as<std::string>(), box.position, box.size, false};
-}
-
-Crate readCrate(const val& entry) {
-    const Platform box = readBox(entry);
-    return Crate{box.position, box.size};
-}
-
-// `{ position, size, target, latch?: true }`.
-Plate readPlate(const val& entry) {
-    const Platform box = readBox(entry);
-    return Plate{box.position, box.size, entry["target"].as<std::string>(), flag(entry, "latch"), false};
-}
-
-// `{ position, size, patrol?: { x0, x1, speed }, faceLeft?: true }`; without a patrol the cat sits (and pounces in place).
-Cat readCat(const val& entry) {
-    const Platform box = readBox(entry);
-    Cat cat{};
-    cat.position = box.position;
-    cat.size = box.size;
-    cat.x0 = cat.x1 = cat.position.x;
-    if (has(entry, "patrol")) {
-        const val patrol = entry["patrol"];
-        cat.x0 = patrol["x0"].as<float>();
-        cat.x1 = patrol["x1"].as<float>();
-        cat.speed = patrol["speed"].as<float>();
-    }
-    cat.direction = flag(entry, "faceLeft") ? -1.0f : 1.0f;
-    return cat;
-}
-
-Collectible readCollectible(const val& entry) {
-    const Platform box = readBox(entry);
-    return Collectible{box.position, box.size, false};
-}
-
-// Shown until the first level JSON loads.
+// Shown until the first loadLevel.
 LevelSpec defaultLevel() {
     LevelSpec level;
     level.spawn = Vec2{0.0f, -1.5f};
@@ -148,6 +18,14 @@ LevelSpec defaultLevel() {
         { {10.0f, 0.6f}, {1.0f, 0.2f} },
     };
     return level;
+}
+
+// 16 lowercase hex digits.
+std::string hex(std::uint64_t value) {
+    static const char* const DIGITS = "0123456789abcdef";
+    std::string out(16, '0');
+    for (int i = 0; i < 16; ++i) out[static_cast<std::size_t>(15 - i)] = DIGITS[(value >> (4 * i)) & 15u];
+    return out;
 }
 
 } // namespace
@@ -189,55 +67,26 @@ void Game::playSound(const std::string& soundName) {
     }
 }
 
-void Game::loadLevel(const LevelValue& level) {
-    if (level.isNull() || level.isUndefined()) return;
+uintptr_t Game::levelBuffer(int size) {
+    levelInput.resize(static_cast<std::size_t>(std::max(size, 0)));
+    return reinterpret_cast<uintptr_t>(levelInput.data());
+}
 
-    LevelSpec spec;
-    if (has(level, "spawn")) spec.spawn = vec2(level["spawn"]);
-    spec.platforms = readList<Platform>(level, "platforms", readPlatform);
-    spec.goals = readList<Platform>(level, "goals", readBox);
-    spec.checkpoints = readList<Platform>(level, "checkpoints", readBox);
-    spec.hazards = readList<Hazard>(level, "hazards", readHazard);
-    spec.terminals = readList<Terminal>(level, "terminals", readTerminal);
-    spec.launchers = readList<Launcher>(level, "launchers", readLauncher);
-    spec.doors = readList<Door>(level, "doors", readDoor);
-    spec.crates = readList<Crate>(level, "crates", readCrate);
-    spec.plates = readList<Plate>(level, "plates", readPlate);
-    spec.cats = readList<Cat>(level, "cats", readCat);
-    spec.collectibles = readList<Collectible>(level, "collectibles", readCollectible);
-    spec.dialogue = readList<Platform>(level, "dialogue", readBox);  // the lines stay in TypeScript
-    if (has(level, "partner")) spec.partner = vec2(level["partner"]);
-    if (has(level, "payload")) {
-        const Platform box = readBox(level["payload"]);
-        Payload payload{};
-        payload.position = box.position;
-        payload.size = box.size;
-        spec.payload = payload;
-    }
-    if (has(level, "bounds")) {
-        const val bounds = level["bounds"];
-        spec.bounds = LevelBounds{ vec2(bounds["min"]), vec2(bounds["max"]) };
-    }
-    // Absent: the simulation derives the kill plane from the bounds or the platforms.
-    if (has(level, "killY")) spec.killY = level["killY"].as<float>();
-    // Absent: the camera follows X only.
-    if (has(level, "camera")) {
-        const val camera = level["camera"];
-        if (has(camera, "followY")) spec.camera.followY = camera["followY"].as<bool>();
-        if (has(camera, "verticalDeadzone")) spec.camera.verticalDeadzone = camera["verticalDeadzone"].as<float>();
-        if (has(camera, "lookAheadY")) spec.camera.lookAheadY = camera["lookAheadY"].as<float>();
-    }
-
-    levelName = readString(level, "name", "untitled-level");
-    levelDescription = readString(level, "description", "");
-    sim.loadLevel(spec);
+bool Game::loadLevel(uintptr_t address, int size) {
+    if (size < 0) return false;
+    LevelSpec level;
+    if (decodeLevel(reinterpret_cast<const std::uint8_t*>(address), static_cast<std::size_t>(size), level) != LevelRead::Ok) return false;
+    sim.loadLevel(level);
     // Nothing from the previous level carries over: undelivered events (a callback that loads a level mid-dispatch
     // stops the rest of that dispatch), its particles, and the key edges (a key held through the load is not a press).
     sim.drainEvents(pendingEvents);
     pendingEvents.clear();
     particleSystem.clear();
     sim.resyncInput();
+    return true;
 }
+
+std::string Game::levelHash() const { return hex(sim.levelHash()); }
 
 void Game::handleInput(const InputState& input) {
     sim.handleInput(input);
@@ -278,27 +127,22 @@ void Game::dispatchEvents() {
             case SimEventType::DialogueTriggered:
                 if (!dialogueCallback.isNull()) dialogueCallback(event.index);
                 break;
-            case SimEventType::PoundImpact:
+            case SimEventType::Respawned: playSound("respawn"); break;
+            case SimEventType::PayloadPickedUp: playSound("payload_pickup"); break;
+            case SimEventType::TerminalUsed: playSound("terminal"); break;
+            case SimEventType::PlatePressed: playSound("plate"); break;
+            case SimEventType::DoorOpened: playSound("door_open"); break;
+            case SimEventType::DoorClosed: playSound("door_close"); break;
+            case SimEventType::CatNoticed: playSound("cat_notice"); break;
+            case SimEventType::CatStunned: playSound("cat_stun"); break;
+            case SimEventType::Collected: playSound("collect"); break;
+            case SimEventType::PoundImpact:  // the same tick as Landed, which already sounds
             case SimEventType::HoverTick:
             case SimEventType::Running:
-            case SimEventType::Respawned:
-            case SimEventType::PayloadPickedUp:
-            case SimEventType::TerminalUsed:
-            case SimEventType::PlatePressed:
-            case SimEventType::DoorOpened:
-            case SimEventType::DoorClosed:
-            case SimEventType::CatNoticed:
-            case SimEventType::CatStunned:
-            case SimEventType::Collected:
                 break;
         }
     }
 }
-
-
-std::string Game::getLevelName() const { return levelName; }
-
-std::string Game::getLevelDescription() const { return levelDescription; }
 
 int Game::captureFrame() {
     using namespace FrameLayout;
@@ -433,3 +277,29 @@ int Game::captureFrame() {
 uintptr_t Game::framePtr() const {
     return reinterpret_cast<uintptr_t>(frameBuffer.data());
 }
+
+int Game::saveState() {
+    sim.captureState(savedState);
+    return static_cast<int>(savedState.bytes.size());
+}
+
+uintptr_t Game::statePtr() const {
+    return reinterpret_cast<uintptr_t>(savedState.bytes.data());
+}
+
+uintptr_t Game::stateBuffer(int size) {
+    stateInput.resize(static_cast<std::size_t>(std::max(size, 0)));
+    return reinterpret_cast<uintptr_t>(stateInput.data());
+}
+
+bool Game::loadState(uintptr_t address, int size) {
+    if (size < 0) return false;
+    if (sim.restoreState(reinterpret_cast<const std::uint8_t*>(address), static_cast<std::size_t>(size)) != StateLoad::Ok) return false;
+    // Nothing from the timeline that was left: its undelivered events and its particles.
+    sim.drainEvents(pendingEvents);
+    pendingEvents.clear();
+    particleSystem.clear();
+    return true;
+}
+
+std::string Game::stateHash() const { return hex(sim.stateHash()); }

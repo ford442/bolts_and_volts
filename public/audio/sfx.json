@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "sounds": {
+    "jump": { "file": "jump.mp3", "gain": 0.9, "pitchJitter": 0.04, "voices": 3 },
+    "land": { "file": "land.mp3", "gain": 0.9, "pitchJitter": 0.06, "voices": 3 },
+    "ground_pound": { "file": "ground_pound.mp3" },
+    "hover": { "file": "hover.mp3", "voices": 1 },
+    "switch": { "file": "switch.mp3", "voices": 2 },
+    "respawn": { "file": "respawn.mp3", "voices": 1 },
+    "payload_pickup": { "file": "payload_pickup.mp3", "gain": 0.9, "voices": 1 },
+    "terminal": { "file": "terminal.mp3", "gain": 0.8, "voices": 2 },
+    "plate": { "file": "plate.mp3", "gain": 0.9, "pitchJitter": 0.05, "voices": 2 },
+    "door_open": { "file": "door_open.mp3", "gain": 0.8, "voices": 2 },
+    "door_close": { "file": "door_close.mp3", "gain": 0.8, "voices": 2 },
+    "cat_notice": { "file": "cat_notice.mp3", "gain": 0.8, "pitchJitter": 0.08, "voices": 2 },
+    "cat_stun": { "file": "cat_stun.mp3", "gain": 0.9, "pitchJitter": 0.05, "voices": 2 },
+    "collect": { "file": "collect.mp3", "gain": 0.8, "pitchJitter": 0.03, "voices": 4 }
+  }
+}

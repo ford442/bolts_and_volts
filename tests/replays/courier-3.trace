@@ -1,0 +1,21 @@
+# courier-3: Simulation::stateHash() (FNV-1a 64 of the SimState body) after the load (tick 0), every 60th tick and the last
+# tick of the golden replay. Written by npm run record:replays; the native and the WASM build must reproduce it.
+0 7bf0f4decaeda6a0
+60 bd7c8cf769c4ed91
+120 2e57f05f7f2fc740
+180 86f22bdb44bf779b
+240 c5c8098c3c96a1f0
+300 048b92e52bff67f8
+360 a8f32b023587fec5
+420 010cd8d76f76b9e4
+480 a4131e11998deb8d
+540 02b79a3cdafca10e
+600 2e1bdbea1ecd974a
+660 b5b32991d0704ee0
+720 6aa8f8df636ba220
+780 dd613fd6b7225fdf
+840 bdbbce90690c7a15
+900 d1101cab10c52485
+960 35793cab880b3492
+1020 c2dcc7c39290c066
+1079 bb795911b6cef77f

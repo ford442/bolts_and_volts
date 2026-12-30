@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { AudioManager } from '../audio/AudioManager';
+import { loadSfxTable } from '../audio/sfxTable';
 import { createAbilityHudWriter } from '../game/abilityHud';
 import { Actions } from '../game/actions';
 import { loadBindings, saveBindings, type Bindings } from '../game/bindings';
@@ -12,11 +13,11 @@ import { createLevelLoader, type LevelLoadOptions, type LevelMetadata } from '..
 import { KeyboardInput } from '../game/input';
 import { startGameLoop, type SceneAssets } from '../game/loop';
 import {
-  decodeReplay, encodeReplay, isFullRun, isReplayable, levelHash, replayProblem, ReplayRecorder,
+  decodeReplay, encodeReplay, isFullRun, isReplayable, levelHash, ReplayRecorder, resolveReplay,
 } from '../game/replay';
 import { importReplay as importReplayCode, type ImportOutcome } from '../game/replayImport';
 import {
-  clearReplayStore, emptyReplayStore, ghostSource, loadReplayStore, saveReplayStore, withBestReplay, withGhostMode, withImportedReplay,
+  clearReplayStore, emptyReplayStore, ghostSource, loadReplayStore, migrateStoredReplays, saveReplayStore, withBestReplay, withGhostMode, withImportedReplay,
   type GhostMode, type ReplayStore,
 } from '../game/replayStore';
 import {
@@ -36,6 +37,7 @@ import {
   type Progress,
   type SessionPhase,
 } from '../game/session';
+import { loadSimLevel } from '../game/simLevel';
 import type { FrameState } from '../game/snapshot';
 import { Renderer } from '../gl/renderer';
 import { emptyDecorLayers, type Scene } from '../gl/scene';
@@ -56,14 +58,6 @@ import backgroundVertexSource from '../gl/shaders/background.vert.glsl?raw';
 
 const WAZZY_SPRITESHEET_URL = './wazzy_spritesheet.png';
 const PLATFORM_TEXTURE_URL = './platform.png';
-// Keys are the sound names the simulation emits (`Game::dispatchEvents` in cpp/src/Game.cpp); `playSfx` ignores unknown names.
-const SFX_URLS: Record<string, string> = {
-  jump: './jump.mp3',
-  land: './land.mp3',
-  ground_pound: './ground_pound.mp3',
-  hover: './hover.mp3',
-  switch: './switch.mp3',
-};
 export const INITIAL_VOLUME = 0.5;
 
 /** What the page is waiting on before the first frame: the WASM module, the textures and the first level. */
@@ -403,9 +397,11 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
     const run = async () => {
       // Sounds load beside everything else instead of ahead of it: a slow or missing one never delays the first
       // frame, and `loadSfxBank` never rejects. Names that failed are shown (and stay silent in play).
-      void audio.loadSfxBank(SFX_URLS).then(({ failed }) => {
-        if (!disposed) setAudioStatus({ pending: false, failed });
-      });
+      void loadSfxTable(assetUrl('audio/sfx.json'), assetUrl('audio/'))
+        .then(async ({ table, failed: dropped }) => {
+          const { failed } = await audio.loadSfxBank(table.sounds);
+          if (!disposed) setAudioStatus({ pending: false, failed: [...dropped, ...failed] });
+        });
 
       const wasmModule = await loadWasmModule();
       if (disposed) return;
@@ -504,6 +500,7 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
       const { loadBackgroundLayers, loadDecorLayers } = createLevelAssetLoader(liveRenderer, () => `[level ${l.currentLevelId}]`);
       const { load, loadData } = createLevelLoader({
         fetch: (url) => fetch(url),
+        loadLevel: (level) => loadSimLevel(wasmModule, liveGame, level),
         game: liveGame,
         levels: () => l.levels,
         assets,
@@ -538,11 +535,17 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
           // starts at the spawn (a ghost shares the live run's clock).
           ghost.stop();
           l.ghostTicks = null;
-          const source = hash ? ghostSource(l.replays, levelId) : null;
-          const decoded = source ? decodeReplay(source.code) : null;
-          if (source && decoded?.ok && hash && checkpoint === null && replayProblem(decoded.replay, { levelId, levelHash: hash }) === null) {
-            if (ghost.start(level, decoded.replay)) l.ghostTicks = source.ticks;
+          if (!hash) return;
+          const migrated = migrateStoredReplays(l.replays, levelId, level);
+          if (migrated !== l.replays) {
+            l.replays = migrated;
+            saveReplayStore(storage, l.replays);
+            setReplays(l.replays);
           }
+          const source = checkpoint === null ? ghostSource(l.replays, levelId) : null;
+          const decoded = source ? decodeReplay(source.code) : null;
+          const resolved = decoded?.ok ? resolveReplay(decoded.replay, { levelId, level }) : null;
+          if (source && resolved?.ok && ghost.start(level, resolved.replay)) l.ghostTicks = source.ticks;
         },
         onDialogue: (lines) => {
           l.dialogueLines = lines;
@@ -594,6 +597,7 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
       l.importReplay = (text) => importReplayCode(text, {
         levels: l.levels,
         loadLevel: loadCoreLevel,
+        module: wasmModule,
         createGame: () => new wasmModule.Game(),
         release: (scratch) => (scratch as Game).delete(),
       });

@@ -3,7 +3,7 @@
 //     of damaged input;
 //   - "loadLevel is a pure reset": a simulation that has played another level runs a shipped level exactly like a fresh
 //     one (what lets a second Game replay a ghost, and a verifier replay an imported run);
-//   - the golden replays: every tests/replays/<id>.replay is played on its level (tests/replays/levels/<id>.json) and
+//   - the golden replays: every tests/replays/<id>.replay is played on its level (tests/replays/levels/<id>.level) and
 //     must complete with the counts its header states, so each shipped level stays completable. A level or a simulation
 //     change that breaks one fails here: see tests/replays/README.md for re-recording.
 
@@ -18,8 +18,8 @@
 #include <string>
 #include <vector>
 
-#include "json.hpp"
-#include "level_reader.hpp"
+#include "level_files.hpp"
+#include "random_keys.hpp"
 #include "replay_codec.hpp"
 #include "sim/SimVersion.hpp"
 
@@ -40,22 +40,13 @@ std::string readFile(const fs::path& path) {
 struct Golden {
     std::string id;
     replay::Replay replay;
-    std::string levelText;
+    LevelSpec level;
     // From the "# ticks=N respawns=N collected=a/b" comment.
     int ticks = -1;
     int respawns = -1;
     int collected = -1;
     int collectibles = -1;
 };
-
-// Ids of the levels in public/levels/manifest.json, in order.
-std::vector<std::string> manifestIds() {
-    const Json manifest = Json::parse(readFile("public/levels/manifest.json"));
-    std::vector<std::string> ids;
-    const Json& levels = manifest["levels"];
-    for (std::size_t i = 0; i < levels.size(); ++i) ids.push_back(levels.at(i)["id"].asString());
-    return ids;
-}
 
 Golden loadGolden(const std::string& id) {
     Golden golden;
@@ -76,11 +67,9 @@ Golden loadGolden(const std::string& id) {
     const replay::Decoded decoded = replay::decode(code);
     if (!decoded.ok) FAIL(id << ".replay does not decode: " << decoded.error);
     golden.replay = decoded.replay;
-    golden.levelText = readFile(fs::path(REPLAYS_DIR) / "levels" / (id + ".json"));
+    golden.level = levelfiles::load(id).spec;
     return golden;
 }
-
-LevelSpec levelOf(const Golden& golden) { return levelreader::readLevelSpec(Json::parse(golden.levelText)); }
 
 }  // namespace
 
@@ -88,7 +77,7 @@ LevelSpec levelOf(const Golden& golden) { return levelreader::readLevelSpec(Json
 
 TEST_CASE("replay codec: a vector written by the TypeScript codec") {
     // Produced by encodeReplay in src/game/replay.ts. The last two runs have the same keys: one run in the canonical form.
-    const std::string expected = "bv1.AQZ0ZXN0LTHL8pzkhCIjJQMEggGmBwDyEVd28Us";
+    const std::string expected = "bv2.AQZ0ZXN0LTHL8pzkhCIjJQMEggGmBwDyEVd28Us";
     replay::Replay replay;
     replay.simVersion = 1;
     replay.levelId = "test-1";
@@ -110,7 +99,7 @@ TEST_CASE("replay codec: a vector written by the TypeScript codec") {
     CHECK(replay::encode(decoded.replay) == expected);
 
     SUBCASE("a non-ASCII level id, no checkpoint, a long run") {
-        const replay::Decoded other = replay::decode("bv1.AQfDvG7Dry0yASNFZ4mrze8AAf-nwwFQXVII");
+        const replay::Decoded other = replay::decode("bv2.AQfDvG7Dry0yASNFZ4mrze8AAf-nwwFQXVII");
         REQUIRE(other.ok);
         CHECK(other.replay.levelId == "\xC3\xBCn\xC3\xAF-2");
         CHECK(other.replay.checkpoint == -1);
@@ -118,7 +107,7 @@ TEST_CASE("replay codec: a vector written by the TypeScript codec") {
         REQUIRE(other.replay.runs.size() == 1);
         CHECK(other.replay.runs[0].bits == 31);
         CHECK(other.replay.runs[0].length == 100000);
-        CHECK(replay::encode(other.replay) == "bv1.AQfDvG7Dry0yASNFZ4mrze8AAf-nwwFQXVII");
+        CHECK(replay::encode(other.replay) == "bv2.AQfDvG7Dry0yASNFZ4mrze8AAf-nwwFQXVII");
     }
 }
 
@@ -129,19 +118,20 @@ TEST_CASE("replay codec: the FNV-1a hashes") {
 }
 
 TEST_CASE("replay codec: whitespace is ignored, damaged input is rejected") {
-    const std::string code = "bv1.AQZ0ZXN0LTHL8pzkhCIjJQMEggGmBwDyEVd28Us";
+    const std::string code = "bv2.AQZ0ZXN0LTHL8pzkhCIjJQMEggGmBwDyEVd28Us";
     REQUIRE(replay::decode(code).ok);
 
-    CHECK(replay::decode("  bv1.AQZ0ZXN0LTHL8pzk\n\thCIjJQMEggGmBwDyEVd28Us \r\n").ok);
+    CHECK(replay::decode("  bv2.AQZ0ZXN0LTHL8pzk\n\thCIjJQMEggGmBwDyEVd28Us \r\n").ok);
 
     CHECK_FALSE(replay::decode("").ok);
-    CHECK_FALSE(replay::decode("bv1.").ok);
-    CHECK_FALSE(replay::decode("bv2.AQZ0ZXN0LTHL8pzkhCIjJQMEggGmBwDyEVd28Us").ok);
+    CHECK_FALSE(replay::decode("bv2.").ok);
+    // bv1. was the same bytes over another level hash: only src/game/replay.ts reads it, to migrate it.
+    CHECK_FALSE(replay::decode("bv1.AQZ0ZXN0LTHL8pzkhCIjJQMEggGmBwDyEVd28Us").ok);
     CHECK_FALSE(replay::decode(code.substr(4)).ok);  // no prefix
     CHECK_FALSE(replay::decode(code.substr(0, code.size() - 1)).ok);  // truncated
     CHECK_FALSE(replay::decode(code + "A").ok);                        // an impossible length
     CHECK_FALSE(replay::decode(code + "AA").ok);                       // extra bytes: the checksum no longer matches
-    CHECK_FALSE(replay::decode("bv1.AQZ0ZXN0LTHL8pzkhCIjJQMEggGmBwDyEV+28Us").ok);  // '+' is not base64url
+    CHECK_FALSE(replay::decode("bv2.AQZ0ZXN0LTHL8pzkhCIjJQMEggGmBwDyEV+28Us").ok);  // '+' is not base64url
 
     // Any single changed character fails (the checksum, or the canonical-padding rule).
     for (std::size_t i = 4; i < code.size(); ++i) {
@@ -190,8 +180,10 @@ void foldValue(std::uint64_t& hash, const T& value) {
     fold(hash, &value, sizeof(T));
 }
 
-// Everything the rules keep that a run can read, as one hash, bit for bit.
-std::uint64_t stateHash(const Simulation& sim) {
+// Everything the rules keep that a run can read, as one hash, bit for bit. Narrower than Simulation::stateHash(), which
+// also covers what a load deliberately carries over and no rule reads: the held-key latches (the next input only
+// re-records them) and the animation of a dog that keeps its body.
+std::uint64_t runHash(const Simulation& sim) {
     std::uint64_t hash = 0xcbf29ce484222325ULL;
     for (const Dog& dog : sim.dogs()) {
         foldValue(hash, dog.body.position);
@@ -240,29 +232,6 @@ std::uint64_t stateHash(const Simulation& sim) {
     return hash;
 }
 
-// A fixed pseudo-random key pattern (an LCG, no <random>): each pattern holds its keys for a few ticks, so presses and
-// releases happen, and sometimes the character key.
-struct Keys {
-    std::uint32_t state;
-    int bits = 0;
-    int left = 0;
-    explicit Keys(std::uint32_t seed) : state(seed) {}
-    int next() {
-        if (left-- <= 0) {
-            state = state * 1664525u + 1013904223u;
-            const unsigned roll = state >> 16;
-            left = 3 + static_cast<int>(roll % 25);
-            bits = 0;
-            if (roll & 1) bits |= replay::RIGHT;
-            else if (roll & 2) bits |= replay::LEFT;
-            if (roll & 4) bits |= replay::JUMP;
-            if (((roll >> 3) & 7) == 0) bits |= replay::ABILITY;
-            if (((roll >> 6) & 15) == 0) bits |= replay::SWAP;
-        }
-        return bits;
-    }
-};
-
 void tickBits(Simulation& sim, int bits) {
     std::vector<SimEvent> events;
     sim.handleInput(replay::inputOf(bits));
@@ -281,11 +250,11 @@ void start(Simulation& sim, const LevelSpec& spec) {
 
 TEST_CASE("loadLevel is a pure reset: a simulation with history runs a shipped level like a fresh one") {
     std::vector<Golden> goldens;
-    for (const std::string& id : manifestIds()) goldens.push_back(loadGolden(id));
+    for (const levelfiles::Level& level : levelfiles::all()) goldens.push_back(loadGolden(level.id));
     REQUIRE(goldens.size() >= 2);
 
     for (const Golden& target : goldens) {
-        const LevelSpec spec = levelOf(target);
+        const LevelSpec& spec = target.level;
         for (const Golden& before : goldens) {
             if (before.id == target.id) continue;
             Simulation fresh;
@@ -294,8 +263,8 @@ TEST_CASE("loadLevel is a pure reset: a simulation with history runs a shipped l
             // The other level first, played with mixed keys (and an odd number of character switches at least once),
             // then the target loaded over it.
             Simulation worn;
-            start(worn, levelOf(before));
-            Keys history(12345u);
+            start(worn, before.level);
+            RandomKeys history(12345u);
             for (int t = 0; t < 400; ++t) tickBits(worn, history.next());
             // End on the other character (or the other dog): the state most likely to leak into the next load.
             tickBits(worn, 0);
@@ -305,13 +274,13 @@ TEST_CASE("loadLevel is a pure reset: a simulation with history runs a shipped l
             REQUIRE((worn.dogs().size() > 1 ? worn.activeIndex() == 1 : worn.character() == CharacterType::Volts));
             start(worn, spec);
 
-            REQUIRE(stateHash(fresh) == stateHash(worn));
-            Keys keys(777u);
+            REQUIRE(runHash(fresh) == runHash(worn));
+            RandomKeys keys(777u);
             for (int t = 0; t < 700; ++t) {
                 const int bits = keys.next();
                 tickBits(fresh, bits);
                 tickBits(worn, bits);
-                REQUIRE_MESSAGE(stateHash(fresh) == stateHash(worn),
+                REQUIRE_MESSAGE(runHash(fresh) == runHash(worn),
                                 "after " << before.id << ", " << target.id << " diverges at tick " << t + 1);
             }
             // And the level's own golden keys, which actually get somewhere.
@@ -323,7 +292,7 @@ TEST_CASE("loadLevel is a pure reset: a simulation with history runs a shipped l
                     tickBits(fresh, run.bits);
                     tickBits(worn, run.bits);
                     ++tick;
-                    REQUIRE_MESSAGE(stateHash(fresh) == stateHash(worn),
+                    REQUIRE_MESSAGE(runHash(fresh) == runHash(worn),
                                     "after " << before.id << ", " << target.id << " (golden keys) diverges at tick " << tick);
                 }
             }
@@ -333,11 +302,17 @@ TEST_CASE("loadLevel is a pure reset: a simulation with history runs a shipped l
 
 // --- Golden replays ----------------------------------------------------------------------------------------------
 
-TEST_CASE("every shipped level has a golden replay and a level file") {
+TEST_CASE("every shipped level has a golden replay, and every golden replay a level file") {
     REQUIRE_MESSAGE(fs::is_directory(REPLAYS_DIR), "tests/replays is missing: run the tests from the repository root");
-    for (const std::string& id : manifestIds()) {
-        CHECK_MESSAGE(fs::exists(fs::path(REPLAYS_DIR) / (id + ".replay")), "no golden replay for level " << id << " (npm run record:replays)");
-        CHECK_MESSAGE(fs::exists(fs::path(REPLAYS_DIR) / "levels" / (id + ".json")), "no level file for " << id << " (npm run gen:replay-levels)");
+    const std::vector<levelfiles::Level> levels = levelfiles::all();
+    REQUIRE(!levels.empty());
+    for (const levelfiles::Level& level : levels) {
+        CHECK_MESSAGE(fs::exists(fs::path(REPLAYS_DIR) / (level.id + ".replay")), "no golden replay for level " << level.id << " (npm run record:replays)");
+    }
+    for (const fs::directory_entry& entry : fs::directory_iterator(REPLAYS_DIR)) {
+        if (entry.path().extension() != ".replay") continue;
+        const std::string id = entry.path().stem().string();
+        CHECK_MESSAGE(fs::exists(fs::path(levelfiles::DIR) / (id + ".level")), "no level file for " << id << " (npm run gen:replay-levels)");
     }
 }
 
@@ -353,12 +328,12 @@ TEST_CASE("golden replays complete their levels with the recorded counts") {
             CHECK_MESSAGE(golden.replay.simVersion == SIM_VERSION,
                           id << ".replay was recorded with simulation version " << golden.replay.simVersion << ", this build is " << SIM_VERSION
                              << " (npm run record:replays)");
-            CHECK_MESSAGE(replay::hashHex(golden.replay.levelHash) == replay::hashHex(replay::fnv1a64(golden.levelText)),
+            CHECK_MESSAGE(replay::hashHex(golden.replay.levelHash) == replay::hashHex(Simulation::hashLevel(golden.level)),
                           "the level changed since " << id << ".replay was recorded (npm run gen:replay-levels, then npm run record:replays)");
             REQUIRE(golden.ticks >= 0);
 
             Simulation sim;
-            const replay::PlayResult result = replay::play(sim, levelOf(golden), golden.replay);
+            const replay::PlayResult result = replay::play(sim, golden.level, golden.replay);
             REQUIRE_MESSAGE(result.completed, id << ": " << result.reason << " (after " << result.ticks << " ticks, " << sim.results().respawns << " respawns)");
             CHECK(result.results.ticks == golden.ticks);
             CHECK(result.results.respawns == golden.respawns);

@@ -128,6 +128,7 @@ test('the complete screen shows the run, and marks what beat the best kept with 
 
   // A level with no collectibles shows no collectibles row.
   await page.getByTestId('complete-reload').click();
+  await expect(page.getByTestId('level-complete')).toHaveCount(0);  // the reload has finished
   await page.evaluate(() => window.__stub.completeLevel({ ticks: 60, respawns: 0, collected: 0, collectibles: 0 }));
   await expect(page.getByTestId('result-time')).toBeVisible();
   await expect(page.getByTestId('result-collected')).toHaveCount(0);

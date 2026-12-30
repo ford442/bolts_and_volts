@@ -42,6 +42,7 @@ float cooldownFor(CharacterType character) {
 } // namespace
 
 void Simulation::loadLevel(const LevelSpec& level) {
+    levelHash_ = hashLevel(level);
     platforms_ = level.platforms;
     levelPlatformCount_ = platforms_.size();
     buildMovers();
@@ -102,7 +103,8 @@ void Simulation::loadLevel(const LevelSpec& level) {
     // Bolts, whoever was driven before: a run (and so a replay, tests/native/replay_tests.cpp) must not depend on what
     // was played earlier. Two: Bolts at the spawn, Volts at the partner spawn, keys on Bolts.
     Dog dog = std::move(dogs_[active_]);
-    dogs_.assign(1, std::move(dog));
+    dogs_.clear();
+    dogs_.push_back(std::move(dog));
     active_ = 0;
     dogs_[0].character = CharacterType::Bolts;
     if (level.partner) {
@@ -237,7 +239,7 @@ void Simulation::update(float deltaTime) {
     for (Dog& dog : dogs_) updateAnimation(dog, dt);
     updateCamera(dt);
     checkGoals();
-    if (!completed_) ++results_.ticks;
+    if (!completed_) sim::countUp(results_.ticks);
 }
 
 void Simulation::useAbility() {
@@ -461,9 +463,11 @@ void Simulation::updateAnimation(Dog& dog, float dt) {
         dog.animationTimer = 0.0f;
     }
     dog.animationTimer += dt;
-    while (dog.animationTimer >= ANIMATION_FRAME_TIME) {
+    // At most one frame a tick (MAX_STEP is shorter than a frame): a loop would never count down a huge restored timer.
+    static_assert(MAX_STEP < ANIMATION_FRAME_TIME, "a tick is shorter than an animation frame");
+    if (dog.animationTimer >= ANIMATION_FRAME_TIME) {
         dog.animationTimer -= ANIMATION_FRAME_TIME;
-        ++animation.currentFrame;
+        sim::countUp(animation.currentFrame);
     }
 }
 
@@ -508,7 +512,7 @@ void Simulation::startCooldown(Dog& dog) {
 // load resets those.
 void Simulation::respawn(Dog& dog) {
     emit(dog, SimEventType::Respawned);  // where it happened
-    ++results_.respawns;
+    sim::countUp(results_.respawns);
     dog.body.position = dog.respawnPoint;
     dog.body.velocity = {0.0f, 0.0f};
     resetMotion(dog);

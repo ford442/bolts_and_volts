@@ -10,6 +10,7 @@ class FakeGain {
 class FakeSource {
   buffer: AudioBuffer | null = null;
   loop = false;
+  playbackRate = { value: 1 };
   onended: (() => void) | null = null;
   connect = vi.fn();
   disconnect = vi.fn();
@@ -130,6 +131,52 @@ describe('AudioManager', () => {
     expect(context.sources[0].stop).not.toHaveBeenCalled();
     expect(context.sources[8]).not.toBe(context.sources[3]);
     expect(context.sources.filter((source) => source.onended)).toHaveLength(8);
+  });
+
+  it('plays at a per-sound gain through its own gain node, released with the voice', async () => {
+    await manager.loadSfx('collect', './collect.mp3', { gain: 0.5 });
+    manager.playSfx('collect');
+    const voiceGain = context.gains[3];
+    expect(voiceGain.gain).toMatchObject({ value: 0.5 });
+    expect(voiceGain.connect).toHaveBeenCalledExactlyOnceWith(context.gains[2]);
+    expect(context.sources[0].connect).toHaveBeenCalledExactlyOnceWith(voiceGain);
+    context.sources[0].onended?.();
+    expect(voiceGain.disconnect).toHaveBeenCalledOnce();
+  });
+
+  it('detunes each play by up to the sound\'s pitch jitter, and not at all without one', async () => {
+    const random = vi.fn().mockReturnValueOnce(0).mockReturnValueOnce(1).mockReturnValueOnce(0.5);
+    manager.dispose();
+    context.state = 'running'; // dispose() closed the shared fake
+    manager = new AudioManager(random);
+    await manager.loadSfx('plate', './plate.mp3', { pitchJitter: 0.1 });
+    await manager.loadSfx('land', './land.mp3');
+    manager.playSfx('plate');
+    manager.playSfx('plate');
+    manager.playSfx('plate');
+    manager.playSfx('land');
+    expect(context.sources.map((source) => source.playbackRate.value)).toEqual([0.9, 1.1, 1, 1]);
+    expect(random).toHaveBeenCalledTimes(3);
+  });
+
+  it('cuts off a sound\'s own oldest copy at its voice limit, leaving other sounds alone', async () => {
+    await manager.loadSfx('jump', './jump.mp3', { voices: 2 });
+    await manager.loadSfx('land', './land.mp3');
+    manager.playSfx('jump');
+    manager.playSfx('land');
+    manager.playSfx('jump');
+    manager.playSfx('jump');
+    expect(context.sources).toHaveLength(4);
+    expect(context.sources[0].stop).toHaveBeenCalledOnce();   // the first jump was cut off
+    expect(context.sources[1].stop).not.toHaveBeenCalled();   // the land was not
+    expect(context.sources[2].stop).not.toHaveBeenCalled();
+  });
+
+  it('keeps per-sound options from a bank entry given as an object', async () => {
+    await manager.loadSfxBank({ jump: { url: './jump.mp3', voices: 1 }, land: './land.mp3' });
+    manager.playSfx('jump');
+    manager.playSfx('jump');
+    expect(context.sources[0].stop).toHaveBeenCalledOnce();
   });
 
   it('releases a voice when its source cannot start', async () => {

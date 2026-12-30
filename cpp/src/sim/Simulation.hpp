@@ -13,22 +13,26 @@
 //   Triggers.cpp    once-per-entry triggers (checkpoints, launchers, dialogue), collectibles, goals, the kill plane
 //   Courier.cpp     hazards, the payload, terminals, plates and doors (the signals)
 //   Cats.cpp        space cats
+//   SimState.cpp    capture, restore and hash of the dynamic state (the field list: StateFields.hpp)
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <vector>
 
 #include "../Types.hpp"
+#include "LevelBlob.hpp"
 #include "PlatformGrid.hpp"
 #include "SimEvent.hpp"
+#include "SimState.hpp"
 #include "TriggerContacts.hpp"
 
 struct LevelBounds { Vec2 min; Vec2 max; };
 
 struct CameraTuning {
     bool followY = false;           // false: the camera only follows X (y stays 0)
-    float verticalDeadzone = 0.75f;
-    float lookAheadY = 0.8f;
+    float verticalDeadzone = LevelBlob::DEFAULT_CAMERA_VERTICAL_DEADZONE;
+    float lookAheadY = LevelBlob::DEFAULT_CAMERA_LOOK_AHEAD_Y;
 };
 
 // A level as already-parsed numbers (JSON stays on the TypeScript side; Game::loadLevel copies these out of the
@@ -177,6 +181,25 @@ public:
 
     // Move the events produced since the last drain into `out` (cleared first). Game drains after every call.
     void drainEvents(std::vector<SimEvent>& out);
+
+    // Dynamic state (SimState.hpp). captureState writes it into `out` (reusing its buffer). restoreState puts back one
+    // captured on this level (the same levelHash(), SIM_STATE_FORMAT and SIM_VERSION) and drops the events not yet
+    // drained; when it refuses (the reason is returned) it changes nothing. The key latches are state too, so the next
+    // handleInput() sees the edges the captured run would have seen. stateHash() is the FNV-1a 64 of the state's body,
+    // computed without building it.
+    void captureState(SimState& out) const;
+    StateLoad restoreState(const std::uint8_t* data, std::size_t size);
+    StateLoad restoreState(const SimState& state) { return restoreState(state.bytes.data(), state.bytes.size()); }
+    std::uint64_t stateHash() const;
+    // The level hash of the LevelSpec last loaded (0 before the first load): FNV-1a 64 of its blob (LevelReader.hpp), the
+    // "same level?" check of a restore and of a replay. src/game/replay.ts `levelHash` computes the same value.
+    std::uint64_t levelHash() const { return levelHash_; }
+    static std::uint64_t hashLevel(const LevelSpec& level);
+
+    // The one list of this class's data members, each marked state, index, derived (rebuilt by loadLevel) or scratch. Defined
+    // in StateFields.hpp; public only so that SimState.cpp and the coverage test (tests/native/state_tests.cpp) can walk
+    // it. `Self` is Simulation or const Simulation.
+    template <class Visitor, class Self> static void visitMembers(Visitor& visitor, Self& self);
 
     // The active dog (the one the keys drive) and its state.
     const PlayerBody& player() const { return activeDog().body; }
@@ -332,6 +355,7 @@ private:
     bool inputResync_ = false;  // set by resyncInput(): the next handleInput() only records the held keys
 
     std::vector<SimEvent> events_;
+    std::uint64_t levelHash_ = 0;  // hashLevel() of the loaded level
 };
 
 #endif // SIMULATION_HPP
