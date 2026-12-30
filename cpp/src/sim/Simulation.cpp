@@ -239,7 +239,7 @@ void Simulation::update(float deltaTime) {
     for (Dog& dog : dogs_) updateAnimation(dog, dt);
     updateCamera(dt);
     checkGoals();
-    if (!completed_) ++results_.ticks;
+    if (!completed_) sim::countUp(results_.ticks);
 }
 
 void Simulation::useAbility() {
@@ -463,9 +463,11 @@ void Simulation::updateAnimation(Dog& dog, float dt) {
         dog.animationTimer = 0.0f;
     }
     dog.animationTimer += dt;
-    while (dog.animationTimer >= ANIMATION_FRAME_TIME) {
+    // At most one frame a tick (MAX_STEP is shorter than a frame): a loop would never count down a huge restored timer.
+    static_assert(MAX_STEP < ANIMATION_FRAME_TIME, "a tick is shorter than an animation frame");
+    if (dog.animationTimer >= ANIMATION_FRAME_TIME) {
         dog.animationTimer -= ANIMATION_FRAME_TIME;
-        ++animation.currentFrame;
+        sim::countUp(animation.currentFrame);
     }
 }
 
@@ -510,7 +512,7 @@ void Simulation::startCooldown(Dog& dog) {
 // load resets those.
 void Simulation::respawn(Dog& dog) {
     emit(dog, SimEventType::Respawned);  // where it happened
-    ++results_.respawns;
+    sim::countUp(results_.respawns);
     dog.body.position = dog.respawnPoint;
     dog.body.velocity = {0.0f, 0.0f};
     resetMotion(dog);

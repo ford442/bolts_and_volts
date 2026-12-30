@@ -21,6 +21,18 @@ constexpr float FOOTING_TOLERANCE = 1e-3f;
 // ~380 u/s.
 constexpr int MAX_VERTICAL_SUBSTEPS = 32;
 
+// `steps` (not NaN) rounded up, at most the cap; none for a negative one (only a restored state with a negative body
+// size gets there). Compared as a float, because past int range the cast is undefined: wasm saturates, x86 gives INT_MIN.
+inline int cappedSubsteps(float steps) {
+    if (steps >= static_cast<float>(MAX_VERTICAL_SUBSTEPS)) return MAX_VERTICAL_SUBSTEPS;
+    if (steps <= 0.0f) return 0;
+    return static_cast<int>(std::ceil(steps));
+}
+
+// ++ for the counters a restored state can hold any value of: past INT_MAX it wraps, as in WASM, instead of being
+// undefined.
+inline void countUp(int& counter) { counter = static_cast<int>(static_cast<unsigned>(counter) + 1u); }
+
 // `margin` 0 is a strict overlap test (triggers: goals, checkpoints, launchers, hazards, payload, terminals);
 // CONTACT_EPSILON for solid platforms.
 inline bool boxesOverlap(const Vec2& posA, const Vec2& sizeA, const Vec2& posB, const Vec2& sizeB, float margin) {
