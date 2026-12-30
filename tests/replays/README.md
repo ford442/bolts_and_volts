@@ -1,13 +1,14 @@
 # Golden replays
 
-One complete run per shipped level, `<id>.replay`, its state-hash trace `<id>.trace`, plus `levels/<id>.level`, the level exactly as the simulation reads it
-(its [level blob](../../docs/architecture/level-blob.md); the FNV-1a 64 of the file is the replay's level hash). Format:
+One complete run per shipped level, `<id>.replay`, its state-hash trace `<id>.trace`, plus `levels/<id>.level`, the
+level exactly as the simulation reads it (its [level blob](../../docs/architecture/level-blob.md); the FNV-1a 64 of the
+file is the replay's level hash). Format:
 [`docs/architecture/replays.md`](../../docs/architecture/replays.md).
 
 `npm run test:sim` plays every `.replay` on the C++ simulation (`tests/native/replay_tests.cpp`) and requires the level
 to complete with the counts in the file's `# ticks=... respawns=... collected=a/b` comment, so each level stays
 completable. `tests/unit/goldenReplays.test.ts` checks the files against the TypeScript side and, with the WASM module
-built, plays them through the real `Game` too.
+built (`npm run build:wasm:verifier`), plays them through the real `Game` too.
 
 `<id>.trace` is `Simulation::stateHash()` after the load, every 60th tick and the last tick of that replay
 (docs/architecture/replays.md, "State"). The native tests reproduce it, and so must the WASM `Game` in

@@ -61,6 +61,13 @@ jobs:
       - name: Generated WASM types are committed
         run: git diff --exit-code -- src/wasm/main.d.ts
 
+      # The same .wasm behind glue that also loads in Node, Deno and workers (cpp/README.md, "The verifier build"). The unit
+      # tests run the simulation through it, and one of them compares the two .wasm files.
+      - name: Build WASM (verifier)
+        id: verifier
+        if: ${{ !cancelled() && steps.wasm.outcome == 'success' }}
+        run: npm run build:wasm:verifier
+
       # From here on a failed check does not skip the others: each step needs only what it actually uses.
       - name: Lint
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
@@ -97,6 +104,31 @@ jobs:
       - name: E2E tests (real WASM)
         if: ${{ !cancelled() && steps.bundle.outcome == 'success' && steps.browser.outcome == 'success' }}
         run: npm run test:e2e:real
+
+      # Advisory: a crash here is a real bug, but the inputs are random, so it does not say that this change made it. Fix it
+      # and add the input to the native tests (cpp/README.md, "Fuzzing").
+      - name: Fuzz the byte readers (advisory, 60 s)
+        id: fuzz
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          probe='extern "C" int LLVMFuzzerTestOneInput(const unsigned char*, unsigned long) { return 0; }'
+          if ! echo "$probe" | clang++ -fsanitize=fuzzer,address,undefined -x c++ - -o /dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends clang
+            sudo apt-get install -y --no-install-recommends "libclang-rt-$(clang++ -dumpversion | cut -d. -f1)-dev"
+          fi
+          npm run fuzz -- 60
+
+      - name: Upload fuzzing crashes
+        if: ${{ !cancelled() && steps.fuzz.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-crashes
+          path: |
+            build/fuzz/*.log
+            build/fuzz/*/*-*
+          if-no-files-found: ignore
 
       # Findings are advisory; the step fails only when clang-tidy could not analyse the files (scripts/run-clang-tidy.sh).
       - name: clang-tidy (advisory)

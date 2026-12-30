@@ -187,6 +187,9 @@ re-record with `npm run record:replays`. The `.replay` files must not change unl
 - **The format:** capture, restore, capture is a fixed point; every refusal leaves the simulation as it was; every
   single-byte corruption of a state is either refused without a trace or restored byte for byte.
 - The same property runs on the real WASM (`tests/unit/simState.test.ts`), and the native suite under ASan and UBSan.
+- **Any values:** an accepted state may hold numbers no run reaches (infinity, a counter at `INT_MAX`): the simulation
+  still plays on, without hanging or undefined behaviour. `npm run fuzz` looks for exceptions, and `state_tests.cpp` keeps
+  the ones it found.
 
 Found on the way, not changed here: `loadLevel` keeps the first dog's animation (facing, frame, timer) from the
 previous level. No rule reads it, and the "pure reset" test compares only what rules read, so runs are unaffected (a fix
@@ -195,5 +198,5 @@ another level first. The golden traces are taken on fresh simulations.
 
 ## Later: leaderboards
 
-A leaderboard would accept a replay string and verify it server-side with the same native simulation (`playReplay`'s
-loop in C++), trusting the measured ticks, never the claimed ones.
+A leaderboard would accept a replay string and verify it server-side with the same simulation (the verifier build,
+[`cpp/README.md`](../../cpp/README.md#the-verifier-build)), trusting the measured ticks, never the claimed ones.

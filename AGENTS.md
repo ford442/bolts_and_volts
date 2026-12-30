@@ -25,10 +25,12 @@ npm install
 npm run dev                 # debug WASM build, then Vite
 npm run build:wasm          # release WASM into src/wasm/main.js + main.wasm
 npm run build:wasm:debug
+npm run build:wasm:verifier # the same .wasm for Node, Deno and workers (build/verifier/)
 npm run build               # release WASM, TypeScript, Vite
 npm run lint                # zero warnings
 npm run test                # Vitest
 npm run test:sim            # native C++ simulation; host compiler only
+npm run fuzz                # libFuzzer on the level and state readers; needs clang++
 npm run check:assets        # size budget for public/ (scripts/check-asset-budget.mjs)
 npm run check:docs          # relative links in *.md (scripts/check-doc-links.mjs)
 npm run test:e2e            # Playwright; requires generated WASM glue
@@ -41,7 +43,7 @@ Vite must resolve the generated `src/wasm/main.js` even though Playwright
 stubs the WASM module in the browser. Generating it requires Emscripten.
 `tests/unit/levelSolutions.test.ts` replays scripted solutions of the courier
 levels against the real module in Node and skips when it is not built, so run
-`npm run build:wasm` first when a level or the sim changes.
+`npm run build:wasm:verifier` first when a level or the sim changes.
 
 CI runs native tests, the release WASM build, lint, TypeScript checks, unit
 tests and Playwright. Run the tests relevant to a change; test movement,

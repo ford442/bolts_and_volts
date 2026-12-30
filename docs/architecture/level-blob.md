@@ -55,9 +55,9 @@ fields of something absent, an unused, repeated or misplaced string, padding tha
   counts or strings that do not fit it, a string reference past the table, a NaN.
 
 It does not judge the values. Infinity is allowed: a finite JSON number past float32 range (`1e39`) becomes one, and the
-simulation copes. Nor does it cap the size; what it allocates is proportional to the blob's length. The cost of *playing*
-a level grows with its lists, so a server that takes levels from strangers should cap the blob's length first (the
-shipped levels are under 1 kB).
+simulation copes (`npm run fuzz` looks for bytes that prove either claim wrong). Nor does it cap the size; what it
+allocates is proportional to the blob's length. The cost of *playing* a level grows with its lists, so a server that takes
+levels from strangers should cap the blob's length first (the shipped levels are under 1 kB).
 
 ## Changing the format
 

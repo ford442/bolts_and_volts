@@ -24,9 +24,11 @@ npm install
 npm run dev               # debug WASM build once, then vite
 npm run dev:wasm          # same, and rebuilds + reloads when cpp/** changes
 npm run build:wasm        # release WASM only (also regenerates src/wasm/main.d.ts: commit it)
+npm run build:wasm:verifier  # the same .wasm for Node, Deno and workers (build/verifier); the unit tests on the real sim need it
 npm run build             # WASM + tsc + vite build
 npm run lint && npm run typecheck && npm test
 npm run test:sim          # native C++ sim tests (host g++/clang++, no emsdk, no browser)
+npm run fuzz              # libFuzzer on the C++ that reads bytes (clang++; 60 s; cpp/README.md, "Fuzzing")
 npm run test:e2e          # Playwright, stubbed WASM (fast lane)
 npm run test:e2e:real     # Playwright, real WASM from `vite preview` (needs npm run build first); screenshot baselines in tests/e2e-real
 npm run check:assets      # public/ size budget;  npm run check:bundle: dist/ JS+WASM budget (after build)
@@ -87,10 +89,10 @@ C++ sim (cpp/src/sim) → Game.cpp (embind) → src/wasm/main.js + main.wasm (+ 
 
 ## Tests, in the order CI runs them
 
-Asset budget → doc links → source lists → native sim (plain, then ASan/UBSan) → release WASM → `main.d.ts` committed
+Asset budget → doc links → source lists → native sim (plain, then ASan/UBSan) → release WASM → `main.d.ts` committed → verifier WASM
 → lint → typecheck → unit → stubbed e2e → production bundle → bundle budget → **real-WASM e2e** (`tests/e2e-real`: boots the
 built module with no console errors, loads every manifest level, plays every golden replay through the real loop and requires
-the recorded counts, a context loss/restore round trip, tick-0 screenshots per level on SwiftShader) → clang-tidy (advisory). The real-WASM lane drives the app
+the recorded counts, a context loss/restore round trip, tick-0 screenshots per level on SwiftShader) → fuzzing and clang-tidy (advisory). The real-WASM lane drives the app
 through `?e2e` (`src/game/e2eHook.ts`, `window.__bv`, starts frozen); update baselines on Linux with
 `npm run test:e2e:real -- --update-snapshots` after an intended visual change.
 
