@@ -1,3 +1,5 @@
+import { loadDeck, StreamedLoop, unloadDeck, type MediaDeck } from './StreamedLoop';
+
 export const createAudioGraph = (context: Pick<AudioContext, 'createGain' | 'destination'>) => {
   const masterGain = context.createGain();
   const musicGain = context.createGain();
@@ -22,6 +24,16 @@ export type SfxOptions = {
 /** A bank entry: a URL, or a URL with its options. */
 export type SfxSource = string | (SfxOptions & { url: string });
 
+/** Tracks at least this long are streamed (`StreamedLoop`); shorter ones are decoded whole, for an exact loop. */
+export const STREAM_MIN_SECONDS = 20;
+
+/** The playing track, however it is played. */
+type Music = {
+  /** Start a track that autoplay rules held back; does nothing when it is playing. */
+  resume(): void;
+  release(): void;
+};
+
 export class AudioManager {
   private audioContext: AudioContext;
   private graph: ReturnType<typeof createAudioGraph>;
@@ -29,16 +41,22 @@ export class AudioManager {
   private sfxOptions: Map<string, SfxOptions> = new Map();
   private voices: VoiceSlot[] = Array.from({ length: 8 }, () => ({ source: null, gain: null, name: '', order: 0 }));
   private voiceOrder = 0;
-  private musicSource: AudioBufferSourceNode | null = null;
+  private music: Music | null = null;
   private musicUrl: string | null = null;
   private pendingMusic: { url: string; promise: Promise<void> } | null = null;
   private musicGeneration = 0;
   private disposed = false;
   private readonly random: () => number;
 
-  /** `random` is for the pitch jitter (cosmetic: never the sim's); tests pass a fixed one. */
-  constructor(random: () => number = Math.random) {
+  private readonly createDeck: () => MediaDeck;
+
+  /**
+   * `random` is for the pitch jitter (cosmetic: never the sim's); tests pass a fixed one. `createDeck` makes the media
+   * elements long music plays through.
+   */
+  constructor(random: () => number = Math.random, createDeck: () => MediaDeck = () => new Audio()) {
     this.random = random;
+    this.createDeck = createDeck;
     this.audioContext = new window.AudioContext();
     this.graph = createAudioGraph(this.audioContext);
   }
@@ -143,7 +161,7 @@ export class AudioManager {
   }
 
   private async replaceMusic(url: string, generation: number) {
-    let source: AudioBufferSourceNode | null = null;
+    let next: Music | null = null;
     const isCurrent = () => !this.disposed && generation === this.musicGeneration;
     try {
       const response = await fetch(url);
@@ -151,26 +169,95 @@ export class AudioManager {
       if (!response.ok) throw new Error(`Unable to load music: ${url} (${response.status})`);
       const arrayBuffer = await response.arrayBuffer();
       if (!isCurrent()) return;
-      const buffer = await this.audioContext.decodeAudioData(arrayBuffer);
-      if (!isCurrent()) return;
-      source = this.audioContext.createBufferSource();
-      source.buffer = buffer;
-      source.loop = true;
-      source.connect(this.graph.musicGain);
-      source.start(0);
+      next = await this.streamedMusic(arrayBuffer, isCurrent);
+      if (!isCurrent()) return next?.release();
+      if (!next) {
+        const buffer = await this.audioContext.decodeAudioData(arrayBuffer);
+        if (!isCurrent()) return;
+        next = this.bufferedMusic(buffer);
+      }
       this.releaseMusic();
-      this.musicSource = source;
+      this.music = next;
       this.musicUrl = url;
     } catch (error) {
-      source?.disconnect();
+      next?.release();
       if (isCurrent()) console.warn(`Failed to play music: ${url}`, error);
     }
   }
 
+  /**
+   * A long track, playing from its compressed bytes through media elements; null for a short one, or one an element
+   * cannot read (decoding it then either works or says what is wrong). The file is fetched whole first and played from a
+   * blob URL, so it needs no range requests from the server or the service worker.
+   */
+  private async streamedMusic(bytes: ArrayBuffer, isCurrent: () => boolean): Promise<Music | null> {
+    const blobUrl = URL.createObjectURL(new Blob([bytes]));
+    const decks = [this.createDeck()];
+    const sources: MediaElementAudioSourceNode[] = [];
+    let loop: StreamedLoop | null = null;
+    const release = () => {
+      if (loop) loop.stop();
+      else decks.forEach(unloadDeck);
+      sources.forEach((source) => source.disconnect());
+      URL.revokeObjectURL(blobUrl);
+    };
+    try {
+      try {
+        await loadDeck(decks[0], blobUrl);
+      } catch {
+        release();
+        return null;
+      }
+      const { duration } = decks[0];
+      if (!isCurrent() || !(duration >= STREAM_MIN_SECONDS) || duration === Infinity) {
+        release();
+        return null;
+      }
+      decks.push(this.createDeck());
+      for (const deck of decks) {
+        const source = this.audioContext.createMediaElementSource(deck as HTMLAudioElement);
+        sources.push(source);
+        source.connect(this.graph.musicGain);
+      }
+      const playing = (loop = new StreamedLoop(decks[0], decks[1], blobUrl));
+      const resume = () => {
+        // A refusal by the autoplay rules is expected: the next gesture tries again.
+        void playing.play().catch((error: unknown) => {
+          if ((error as { name?: string } | null)?.name !== 'NotAllowedError') console.warn('Failed to play music', error);
+        });
+      };
+      // Under a suspended context the element would run on unheard: it waits for the gesture that resumes the context.
+      if (this.audioContext.state === 'running') resume();
+      return { resume, release };
+    } catch (error) {
+      release();
+      throw error;
+    }
+  }
+
+  private bufferedMusic(buffer: AudioBuffer): Music {
+    const source = this.audioContext.createBufferSource();
+    try {
+      source.buffer = buffer;
+      source.loop = true;
+      source.connect(this.graph.musicGain);
+      source.start(0);
+    } catch (error) {
+      source.disconnect();
+      throw error;
+    }
+    return {
+      resume: () => {},  // it starts with the context
+      release: () => {
+        source.stop();
+        source.disconnect();
+      },
+    };
+  }
+
   private releaseMusic() {
-    this.musicSource?.stop();
-    this.musicSource?.disconnect();
-    this.musicSource = null;
+    this.music?.release();
+    this.music = null;
     this.musicUrl = null;
   }
 
@@ -186,6 +273,8 @@ export class AudioManager {
 
   async resumeContext() {
     if (this.disposed) return;
+    // Before any await: a media element may only start inside the gesture itself.
+    this.music?.resume();
     if (this.audioContext.state === 'suspended') {
       try {
         await this.audioContext.resume();
