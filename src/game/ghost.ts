@@ -16,6 +16,8 @@ export class Ghost {
   private readonly game: Game;
   private readonly frame: FrameState = createFrameState();
   private readonly keys = bitsToInput(0);
+  private readonly before: FrameState = createFrameState();
+  private hasBefore = false;
   private cursor: ReplayCursor | null = null;
   private running = false;
 
@@ -34,6 +36,7 @@ export class Ghost {
       return false;
     }
     this.cursor = new ReplayCursor(replay.runs);
+    this.hasBefore = false;
     this.running = true;
     return true;
   }
@@ -50,7 +53,10 @@ export class Ghost {
   tick(): void {
     if (!this.running || !this.cursor) return;
     const bits = this.cursor.next();
+    // Ended: it stands still, so there is nothing to interpolate from.
+    this.hasBefore = bits >= 0;
     if (bits < 0) return;
+    this.read(this.before);
     this.game.handleInput(bitsToInput(bits, this.keys));
     this.game.update(FIXED_STEP);
   }
@@ -58,10 +64,19 @@ export class Ghost {
   /** The ghost's own snapshot for this frame, or null when it is not racing. Reused: read it before the next call. */
   capture(): FrameState | null {
     if (!this.running) return null;
+    this.read(this.frame);
+    return this.frame;
+  }
+
+  /** Its state from before the last tick, or null when there is none to interpolate from. */
+  previous(): FrameState | null {
+    return this.running && this.hasBefore ? this.before : null;
+  }
+
+  private read(out: FrameState): void {
     const length = this.game.captureFrame();
     // Re-read HEAPF32 every call: memory growth replaces it and detaches the old buffer.
-    readFrame(viewFrame(this.module.HEAPF32, this.game.framePtr(), length), this.frame);
-    return this.frame;
+    readFrame(viewFrame(this.module.HEAPF32, this.game.framePtr(), length), out);
   }
 
   dispose(): void {

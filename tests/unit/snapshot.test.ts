@@ -151,15 +151,16 @@ describe('readFrame', () => {
     expect(() => readFrame(withPartner.subarray(0, withPartner.length - 1), createFrameState())).toThrow(/truncated/);
   });
 
-  it('carries no static geometry: the body starts with the entities, and reserved slot 27 is ignored', () => {
+  it('carries no static geometry: the body starts with the entities, and slot 27 is the discontinuity counter', () => {
     // Platforms and goals are uploaded once with loadLevel (SceneAssets in src/game/loop.ts), not every frame.
     expect(Object.keys(FRAME)).not.toContain('PLATFORM_COUNT');
     expect(Object.keys(FRAME)).not.toContain('GOAL_COUNT');
     expect(Object.keys(FRAME)).not.toContain('BOX_STRIDE');
     const data = pack({ hazards: [[8, -1, 0.75, 0.5, 1]] });
     expect(data.length).toBe(FRAME.HEADER_SIZE + FRAME.ENTITY_STRIDE);
-    data[27] = 99; // reserved, so it must not shift the body
+    data[FRAME.DISCONTINUITY] = 99; // a header slot, so it must not shift the body
     const frame = readFrame(data, createFrameState());
+    expect(frame.discontinuity).toBe(99);
     expect(frame).not.toHaveProperty('platforms');
     expect(frame).not.toHaveProperty('goals');
     expect(frame.hazards).toEqual([{ position: { x: 8, y: -1 }, size: { x: 0.75, y: 0.5 }, flag: true }]);

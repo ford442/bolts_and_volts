@@ -4,7 +4,6 @@ import { FRAME } from './frameLayout';
 
 /**
  * Snapshot layout (`FRAME`): generated, with cpp/src/FrameLayout.hpp, from the one spec in scripts/gen-frame-layout.mjs.
- * Header slot 27 is reserved.
  */
 export { FRAME };
 
@@ -94,6 +93,8 @@ export interface FrameState {
   partners: DogView[];
   mission: MissionView;
   particles: ParticleView[];
+  /** Changes when something teleported since an earlier frame (`interpolateFrame` does not blend across it). */
+  discontinuity: number;
 }
 
 export const createFrameState = (): FrameState => ({
@@ -116,6 +117,7 @@ export const createFrameState = (): FrameState => ({
   partners: [],
   mission: { ticks: 0, respawns: 0, collected: 0 },
   particles: [],
+  discontinuity: 0,
 });
 
 const readFlagBoxes = (data: Float32Array, offset: number, count: number, out: FlagBox[]): number => {
@@ -175,6 +177,7 @@ export const readFrame = (data: Float32Array, out: FrameState): FrameState => {
   out.mission.ticks = data[FRAME.MISSION_TICKS];
   out.mission.respawns = data[FRAME.MISSION_RESPAWNS];
   out.mission.collected = data[FRAME.MISSION_COLLECTED];
+  out.discontinuity = data[FRAME.DISCONTINUITY];
 
   let offset: number = FRAME.HEADER_SIZE;
   offset = readFlagBoxes(data, offset, hazardCount, out.hazards);

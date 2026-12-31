@@ -622,10 +622,12 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
         pollInputs: () => gamepad.poll(),
         beforeTick: (bits) => l.recorder.push(bits),
         ghost,
+        motion: () => l.bindings.motion,
         overlay: (frame) => optionsRef.current.authoringOverlay(frame, canvas, liveRenderer.getGpuInfo()),
         cullDebug: () => optionsRef.current.cullDebug(),
         decorate: (scene, frame) => l.decorate?.(scene, frame),
         afterDraw: (frame) => {
+          e2e?.onDraw(frame);
           writeAbilityHud?.(frame);
           const cullReadout = optionsRef.current.cullReadoutRef.current;
           if (optionsRef.current.cullDebug() && cullReadout) {
@@ -672,6 +674,7 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
           levels: () => l.levels.map((level) => level.id),
           ticks: () => e2e.tickCount,
           gpu: () => liveRenderer.getGpuInfo(),
+          drawn: () => e2e.drawn,
           load: async (levelId) => {
             e2e.frozen = true;
             const loaded = await load(levelId, { restart: true });
