@@ -57,7 +57,6 @@ import fragmentShaderSource from '../gl/shaders/tex.frag.glsl?raw';
 import backgroundFragmentSource from '../gl/shaders/background.frag.glsl?raw';
 import backgroundVertexSource from '../gl/shaders/background.vert.glsl?raw';
 
-const WAZZY_SPRITESHEET_URL = './wazzy_spritesheet.png';
 const PLATFORM_TEXTURE_URL = './platform.png';
 export const INITIAL_VOLUME = 0.5;
 
@@ -483,15 +482,13 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
         pendingSize = null;
       };
       applyPendingSize();
-      const [playerTexture, platformTexture] = await Promise.all([
-        liveRenderer.loadTexture(WAZZY_SPRITESHEET_URL),
+      const [platformTexture] = await Promise.all([
         // Tiled along each platform (REPEAT), see platformTiles in gl/sprites.ts.
         liveRenderer.loadTexture(PLATFORM_TEXTURE_URL, { repeat: true }),
-        liveRenderer.loadEntityAtlas(),
+        liveRenderer.loadAtlas(),
       ]);
       // Geometry starts as the level a new Game holds (Game.cpp defaultLevel) and changes only with loadLevel.
       const assets: SceneAssets = {
-        playerTexture,
         platformTexture,
         backgroundLayers: [],
         decorLayers: emptyDecorLayers(),

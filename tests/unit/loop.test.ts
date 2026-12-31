@@ -131,7 +131,7 @@ describe('startGameLoop and WebGL context loss', () => {
       game,
       renderer: renderer as unknown as LoopRenderer,
       input: { poll: () => 0, discard() {} },
-      assets: { playerTexture: texture, platformTexture: texture, backgroundLayers: [], decorLayers: { distant: [], mid: [], foreground: [] }, platforms: [], platformVisualFlags: [], goals: [], launchers: [] },
+      assets: { platformTexture: texture, backgroundLayers: [], decorLayers: { distant: [], mid: [], foreground: [] }, platforms: [], platformVisualFlags: [], goals: [], launchers: [] },
       ...extra,
     } as unknown as GameLoopOptions;
     const stop = startGameLoop(options);
@@ -351,7 +351,7 @@ describe('startGameLoop interpolation', () => {
       },
       renderer: { drawScene: (scene: Scene) => { drawn.push(scene.camera.x); }, isContextLost: () => false, onContextChange: () => () => {} },
       input: { poll: () => 0, discard() {} },
-      assets: { playerTexture: texture, platformTexture: texture, backgroundLayers: [], decorLayers: { distant: [], mid: [], foreground: [] }, platforms: [], platformVisualFlags: [], goals: [], launchers: [] },
+      assets: { platformTexture: texture, backgroundLayers: [], decorLayers: { distant: [], mid: [], foreground: [] }, platforms: [], platformVisualFlags: [], goals: [], launchers: [] },
       motion: () => motion,
     } as unknown as GameLoopOptions);
     let time = 0;

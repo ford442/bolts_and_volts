@@ -1,10 +1,12 @@
+import { assetUrl } from '../lib/assetUrl';
+import { parseAtlas } from '../lib/atlasSchema';
 import { VIEW_WORLD_WIDTH } from '../lib/authoring';
 import type { CanvasSize } from '../lib/canvasSize';
 import type { CullStats } from '../lib/culling';
 import { GlContext, readGpuInfo, type ContextStatus, type GpuInfo } from './context';
 import { Programs, type DrawStats } from './programs';
 import { SceneComposer, type Scene, type SceneTextures } from './scene';
-import { ENTITY_ATLAS_RECTS } from './sprites';
+import type { Atlas } from './sprites';
 import { TextureStore, type TextureLoadOptions, type TextureObject } from './textures';
 
 /**
@@ -12,7 +14,7 @@ import { TextureStore, type TextureLoadOptions, type TextureObject } from './tex
  * - `context.ts`: the context and its loss/restore cycle;
  * - `programs.ts`: the sprite and background programs, their geometry and the instance buffer;
  * - `textures.ts`: texture decode, upload and re-upload after a restore;
- * - `scene.ts`: a `Scene` turned into batched sprites in paint order (`sprites.ts` holds the sprite metadata);
+ * - `scene.ts`: a `Scene` turned into batched sprites in paint order (`sprites.ts` picks the atlas animations);
  * - `overlays.ts`: collision, cull-rect and level-authoring overlays.
  * This class owns the view (projection, resize) and the order of a frame: clear, compose, draw.
  */
@@ -60,22 +62,6 @@ export class Renderer {
       goal: solid(0, 255, 255, 170),
       collisionPlayer: solid(255, 0, 0, 128),
       collisionPlatform: solid(0, 255, 0, 128),
-      // Solid fallbacks for when the optional entity atlas cannot be loaded.
-      hazard: solid(255, 70, 40, 230),
-      hazardOff: solid(150, 150, 150, 80),
-      payload: solid(215, 155, 70, 255),
-      terminal: solid(70, 235, 120, 230),
-      terminalUsed: solid(60, 120, 90, 140),
-      launcher: solid(255, 205, 40, 210),
-      door: solid(120, 140, 200, 255),
-      plate: solid(200, 90, 60, 255),
-      platePressed: solid(90, 200, 90, 255),
-      crate: solid(160, 110, 60, 255),
-      collectible: solid(255, 230, 90, 255),
-      catPatrol: solid(150, 110, 200, 255),
-      catAlert: solid(235, 80, 170, 255),
-      catStunned: solid(130, 125, 140, 200),
-      catEye: solid(255, 255, 160, 255),
       // Level-authoring overlay colours (grid, platform outlines, snap marker; the snap colour also outlines the cull rect).
       gridMinor: solid(255, 255, 255, 70),
       gridMajor: solid(255, 255, 255, 150),
@@ -169,18 +155,24 @@ export class Renderer {
     return this.textures.load(url, options);
   }
 
-  /** The optional courier atlas; on failure the entities keep their solid colours and a warning is logged. */
-  public async loadEntityAtlas(url = './entities.png', logPrefix = '[Bolts & Volts]'): Promise<void> {
-    try {
-      const texture = await this.loadTexture(url, { pixelated: true });
-      if (Object.values(ENTITY_ATLAS_RECTS).some((rect) => rect.x + rect.width > texture.width || rect.y + rect.height > texture.height)) {
-        throw new Error('Entity atlas does not contain all six 32px tiles');
-      }
-      this.composer.entityAtlas = texture;
-    } catch (error) {
-      this.composer.entityAtlas = null;
-      console.warn(`${logPrefix} Failed to load entity atlas "${url}"`, error);
+  /**
+   * Load the sprite atlas (atlas.json and the image it names beside it): the dogs and every world entity. Rejects when
+   * it cannot be fetched or does not check out.
+   */
+  public async loadAtlas(url = assetUrl('atlas.json')): Promise<void> {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`Unable to load the sprite atlas: ${url} (${response.status})`);
+    const atlas = parseAtlas(await response.json());
+    const texture = await this.loadTexture(new URL(atlas.image, new URL(url, window.location.href)).href);
+    if (texture.width !== atlas.width || texture.height !== atlas.height) {
+      throw new Error(`Sprite atlas image is ${texture.width}x${texture.height}, not the ${atlas.width}x${atlas.height} atlas.json describes`);
     }
+    this.setAtlas({ texture, animations: atlas.animations });
+  }
+
+  /** Draw from `atlas` (a texture of this renderer's). */
+  public setAtlas(atlas: Atlas): void {
+    this.composer.atlas = atlas;
   }
 
   /** Draw one frame. */

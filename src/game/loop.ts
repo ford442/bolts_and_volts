@@ -38,7 +38,6 @@ export const advanceAccumulator = (accumulator: number, elapsedSeconds: number, 
 
 /** Level-dependent draw inputs. Mutated in place by level loading; read once per frame. */
 export type SceneAssets = {
-  playerTexture: TextureObject;
   platformTexture: TextureObject;
   backgroundLayers: BackgroundLayer[];
   decorLayers: DecorLayers;
@@ -222,7 +221,6 @@ export const startGameLoop = (options: GameLoopOptions): (() => void) => {
     scene.platformTexture = assets.platformTexture;
     scene.goals = assets.goals;
     scene.launchers = assets.launchers;
-    scene.player.texture = assets.playerTexture;
     scene.player.tint = characterPresentation(frame.character).tint;
     scene.player.abilityState = frame.abilityState;
     scene.player.character = frame.character;

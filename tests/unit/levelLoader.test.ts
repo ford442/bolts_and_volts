@@ -27,7 +27,7 @@ type Deferred = { resolve: (value: { ok: boolean; status: number; json(): Promis
 const setup = (files: Record<string, unknown>, initialProgress: Progress = emptyProgress()) => {
   const texture = {} as TextureObject;
   const assets: SceneAssets = {
-    playerTexture: texture, platformTexture: texture, backgroundLayers: [], decorLayers: { distant: [], mid: [], foreground: [] },
+    platformTexture: texture, backgroundLayers: [], decorLayers: { distant: [], mid: [], foreground: [] },
     platforms: [], platformVisualFlags: [], goals: [], launchers: [],
   };
   const loaded: CoreLevel[] = [];
