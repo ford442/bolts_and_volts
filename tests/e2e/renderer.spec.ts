@@ -12,7 +12,7 @@ type Rig = {
     getDrawStats(): { drawCalls: number; instances: number };
     isContextLost(): boolean;
     onContextChange(listener: (status: 'lost' | 'restored') => void): () => void;
-    loadEntityAtlas(url?: string, logPrefix?: string): Promise<void>;
+    loadAtlas(url?: string): Promise<void>;
   };
   canvas: HTMLCanvasElement;
   gl: WebGL2RenderingContext;
@@ -27,7 +27,8 @@ type Rig = {
     player?: {
       tint: [number, number, number, number];
       color?: 'white' | 'red';
-      sheet?: 'legacy' | 'full';
+      /** Each dog animation in its own colour (run frame 3 white), to see which one is drawn. */
+      sheet?: 'colors';
       state?: number;
       frame?: number;
       abilityState?: number;
@@ -74,26 +75,34 @@ async function createRig(page: Page) {
       return renderer.loadTexture(c.toDataURL('image/png'));
     };
     const white = await swatch('#fff');
-    const red = await swatch('#f00');
-    const sheet = async (rows: number) => {
-      const c = document.createElement('canvas');
-      c.width = 256; c.height = rows * 64;
-      const ctx = c.getContext('2d')!;
-      const colors = ['#ff0000', '#00ff00', '#0000ff', '#ffff00', '#ff00ff', '#00ffff'];
-      for (let row = 0; row < rows; row++) {
-        ctx.fillStyle = colors[row];
-        ctx.fillRect(0, row * 64, 256, 64);
-      }
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(3 * 64, 64, 64, 64); // run frame 3, selected from the sim rather than a JS clock
-      return renderer.loadTexture(c.toDataURL('image/png'));
-    };
-    const legacySheet = await sheet(3);
-    const fullSheet = await sheet(6);
+    // The shipped atlas, with solid patches below it for the tests' own dogs.
+    await renderer.loadAtlas('/atlas.json');
+    const shipped = await (await fetch('/atlas.json')).json();
+    const image = new Image();
+    image.src = '/atlas.png';
+    await image.decode();
+    const sheet = document.createElement('canvas');
+    sheet.width = shipped.width;
+    sheet.height = shipped.height + 64;
+    const ctx = sheet.getContext('2d')!;
+    ctx.drawImage(image, 0, 0);
+    const colors = ['#ffffff', '#ff0000', '#00ff00', '#0000ff', '#ffff00', '#ff00ff', '#00ffff'];
+    const patch = colors.map((color, i) => {
+      ctx.fillStyle = color;
+      ctx.fillRect(i * 64, shipped.height, 64, 64);
+      return { x: i * 64, y: shipped.height, w: 64, h: 64, foot: 0 };
+    });
+    const texture = await renderer.loadTexture(sheet.toDataURL('image/png'));
+    const dogs = ['dog_idle', 'dog_run', 'dog_jump', 'dog_fall', 'dog_pound', 'dog_hover'] as const;
+    const atlasWith = (frames: (dog: number) => unknown[]) => ({
+      texture,
+      animations: { ...shipped.animations, ...Object.fromEntries(dogs.map((name, i) => [name, frames(i)])) },
+    });
+    const whiteDogs = atlasWith(() => [patch[0]]);
+    const redDogs = atlasWith(() => [patch[1]]);
+    const colorDogs = atlasWith((dog) => (dog === 1 ? [patch[2], patch[2], patch[2], patch[0]] : [patch[dog + 1]]));
     const draw: Rig['draw'] = (opts) => {
-      const playerTexture = opts.player?.sheet
-        ? (opts.player.sheet === 'full' ? fullSheet : legacySheet)
-        : (opts.player?.color === 'red' ? red : white);
+      renderer.setAtlas(opts.player?.sheet ? colorDogs : opts.player?.color === 'red' ? redDogs : whiteDogs);
       const scene = emptyScene();
       scene.platforms = (opts.platforms ?? []) as never[];
       scene.platformTexture = opts.whitePlatforms ? white : null;
@@ -111,7 +120,6 @@ async function createRig(page: Page) {
         }];
       }
       if (opts.player) {
-        scene.player.texture = playerTexture;
         scene.player.animation = { state: opts.player.state ?? 0, frame: opts.player.frame ?? 0, facingLeft: false };
         scene.player.tint = opts.player.tint;
         scene.player.abilityState = opts.player.abilityState ?? 0;
@@ -142,7 +150,7 @@ test('creates an opaque, non-MSAA context with no depth or stencil buffer', asyn
     stencil: false,
     premultipliedAlpha: true,
     preserveDrawingBuffer: false,
-    powerPreference: 'high-performance',
+    powerPreference: 'default',
     failIfMajorPerformanceCaveat: false,
   });
 });
@@ -314,32 +322,27 @@ test('a tint multiplies the sample, and desaturate swaps its own hue for the tin
   close(px.recoloured, [76, 59, 34]); // 0.299 * (1.0, 0.78, 0.45) * 255
 });
 
-test('player UVs select fall and active ability rows on tall sheets, jump on legacy sheets, and keep the sim frame', async ({ page }) => {
+test('player UVs select the animation for the state and ability, and keep the sim frame', async ({ page }) => {
   await createRig(page);
   const pixels = await page.evaluate(() => {
     const rig = window.__rig!;
-    const at = (sheet: 'legacy' | 'full', state: number, abilityState = 0, character = 0, frame = 0) => {
-      const result = rig.draw({ player: { tint: [1, 1, 1, 0], sheet, state, abilityState, character, frame } });
+    const at = (state: number, abilityState = 0, character = 0, frame = 0) => {
+      const result = rig.draw({ player: { tint: [1, 1, 1, 0], sheet: 'colors', state, abilityState, character, frame } });
       const i = ((result.height >> 1) * result.width + (result.width >> 1)) * 4;
       return result.pixels.slice(i, i + 3);
     };
     return {
-      idle: at('full', 0), run: at('full', 1), runFrame3: at('full', 1, 0, 0, 3),
-      jump: at('full', 2), fall: at('full', 3),
-      pound: at('full', 3, 1, 0), hover: at('full', 2, 1, 1),
-      cooldown: at('full', 3, 2, 1),
-      legacyFall: at('legacy', 3), legacyPound: at('legacy', 3, 1, 0), legacyHover: at('legacy', 2, 1, 1),
+      idle: at(0), run: at(1), runFrame3: at(1, 0, 0, 3), jump: at(2), fall: at(3),
+      pound: at(3, 1, 0), hover: at(2, 1, 1), cooldown: at(3, 2, 1),
     };
   });
   expect(pixels).toEqual({
-    idle: [255, 0, 0], run: [0, 255, 0], runFrame3: [255, 255, 255],
-    jump: [0, 0, 255], fall: [255, 255, 0],
+    idle: [255, 0, 0], run: [0, 255, 0], runFrame3: [255, 255, 255], jump: [0, 0, 255], fall: [255, 255, 0],
     pound: [255, 0, 255], hover: [0, 255, 255], cooldown: [255, 255, 0],
-    legacyFall: [0, 0, 255], legacyPound: [0, 0, 255], legacyHover: [0, 0, 255],
   });
 });
 
-test('hazards, terminals and the payload draw as flat quads, faded once switched off, the payload over the player', async ({ page }) => {
+test('hazards, terminals and the payload draw from the atlas, the payload over the player, and off-screen ones are culled', async ({ page }) => {
   await createRig(page);
   const px = await page.evaluate(() => {
     const rig = window.__rig!;
@@ -361,12 +364,11 @@ test('hazards, terminals and the payload draw as flat quads, faded once switched
   const close = (actual: number[], expected: number[]) => {
     for (let i = 0; i < 3; i++) expect(Math.abs(actual[i] - expected[i])).toBeLessThanOrEqual(3);
   };
-  // Colour * alpha + the 0.1-grey clear colour (25.5) * (1 - alpha), for the Renderer's entity textures.
-  close(px.hazard, [233, 66, 39]);
-  close(px.terminal, [66, 215, 111]);
-  close(px.payload, [215, 155, 70]); // opaque, and drawn after the white player
-  close(px.hazardOff, [65, 65, 65]);
-  close(px.terminalUsed, [44, 77, 61]);
+  close(px.hazard, [214, 59, 48]);
+  close(px.terminal, [70, 230, 128]);
+  close(px.payload, [92, 226, 240]); // carried, and drawn after the white player
+  close(px.hazardOff, [98, 108, 122]);
+  close(px.terminalUsed, [46, 104, 92]);
   expect(px.liveStats).toEqual({ drawn: 3, total: 3 });
   expect(px.offStats).toEqual({ drawn: 2, total: 3 }); // the hazard at x = 40 is culled
 });
@@ -414,11 +416,10 @@ test('doors fade when open, broken crates and platforms vanish, breakables are t
   close(px.partner, [209, 5, 5]); // white texture, red tint, at 80% over the clear colour
 });
 
-test('entity atlas selects all six original pixel-art states without inheriting the player tint', async ({ page }) => {
+test('the atlas selects all six original pixel-art states without inheriting the player tint', async ({ page }) => {
   await createRig(page);
   const px = await page.evaluate(async () => {
     const rig = window.__rig!;
-    await rig.renderer.loadEntityAtlas('/entities.png');
     const box = (x: number, flag: boolean) => ({ position: { x, y: 0 }, size: { x: 1, y: 1 }, flag });
     const at = (frame: Frame, worldX: number, dx = 0, dy = 0) => {
       const i = (((frame.height >> 1) + dy) * frame.width + (frame.width >> 1) + worldX * 32 + dx) * 4;
@@ -450,34 +451,11 @@ test('entity atlas selects all six original pixel-art states without inheriting 
   expect(px.stats).toEqual({ drawn: 3, total: 3 });
 });
 
-test('a forced missing entity image warns and keeps the solid courier fallback', async ({ page }) => {
+test('an atlas that cannot be loaded rejects, naming it', async ({ page }) => {
   await createRig(page);
-  await page.route('**/entities-missing.png', (route) => route.abort());
-  const warnings: string[] = [];
-  page.on('console', (message) => { if (message.type() === 'warning') warnings.push(message.text()); });
-  const px = await page.evaluate(async () => {
-    const rig = window.__rig!;
-    await rig.renderer.loadEntityAtlas('./entities-missing.png', '[atlas-test]');
-    const box = (x: number, flag: boolean) => ({ position: { x, y: 0 }, size: { x: 1, y: 1 }, flag });
-    const sample = (flag: boolean) => {
-      const frame = rig.draw({ entities: { hazards: [box(-3, flag)], payloads: [box(0, flag)], terminals: [box(3, flag)] } });
-      return [-3, 0, 3].map((x) => {
-        const i = ((frame.height >> 1) * frame.width + (frame.width >> 1) + x * 32) * 4;
-        return frame.pixels.slice(i, i + 3);
-      });
-    };
-    return { ready: sample(false), switched: sample(true) };
-  });
-  expect(warnings.some((message) => message.includes('[atlas-test] Failed to load entity atlas "./entities-missing.png"'))).toBe(true);
-  const close = (actual: number[], expected: number[]) => {
-    for (let i = 0; i < 3; i++) expect(Math.abs(actual[i] - expected[i])).toBeLessThanOrEqual(3);
-  };
-  close(px.ready[0], [65, 65, 65]);
-  close(px.ready[1], [215, 155, 70]);
-  close(px.ready[2], [66, 215, 111]);
-  close(px.switched[0], [233, 66, 39]);
-  close(px.switched[1], [215, 155, 70]);
-  close(px.switched[2], [44, 77, 61]);
+  await page.route('**/atlas-missing.json', (route) => route.fulfill({ status: 404, body: '' }));
+  const error = await page.evaluate(() => window.__rig!.renderer.loadAtlas('/atlas-missing.json').then(() => '', (e: Error) => e.message));
+  expect(error).toContain('/atlas-missing.json (404)');
 });
 
 test('sprites sharing a texture draw as one instanced call; a texture change starts the next, culled sprites add none', async ({ page }) => {
@@ -506,7 +484,6 @@ test('after a context loss and restore, the same renderer draws the same frame a
   await createRig(page);
   const result = await page.evaluate(async () => {
     const rig = window.__rig!;
-    await rig.renderer.loadEntityAtlas('/entities.png');
     const scene = {
       player: { tint: [1.0, 0.78, 0.45, 1.0] as [number, number, number, number] }, // white loaded image, warm tint
       platforms: [{ position: { x: 3, y: 0 }, size: { x: 1, y: 1 } }],
@@ -557,41 +534,38 @@ test('after a context loss and restore, the same renderer draws the same frame a
   close(result.after.platform, result.before.platform);
   close(result.after.goal, result.before.goal); // solid textures too
   close(result.before.hazard, [214, 59, 48]);
-  close(result.after.hazard, result.before.hazard); // atlas texture and fixed UVs survive restoration
+  close(result.after.hazard, result.before.hazard); // atlas texture and UVs survive restoration
 });
 
-test('the player sheet foot metadata matches the transparent rows under the feet in wazzy_spritesheet.png', async ({ page }) => {
+test('the atlas foot offsets match the transparent rows under each frame in atlas.png', async ({ page }) => {
   const result = await page.evaluate(async () => {
-    const { animationMap } = await import('/src/gl/sprites.ts');
+    const atlas = await (await fetch('/atlas.json')).json() as {
+      animations: Record<string, Array<{ x: number; y: number; w: number; h: number; foot: number }>>;
+    };
     const image = new Image();
-    image.src = '/wazzy_spritesheet.png';
+    image.src = '/atlas.png';
     await image.decode();
     const canvas = document.createElement('canvas');
     canvas.width = image.width;
     canvas.height = image.height;
     const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
     ctx.drawImage(image, 0, 0);
+    const declared: Record<string, number[]> = {};
     const measured: Record<string, number[]> = {};
-    const declared: Record<string, readonly number[]> = {};
-    for (const [name, animation] of Object.entries(animationMap)) {
-      const { row, frames, frameSize } = animation;
-      if ((row + 1) * frameSize.y > image.height) continue; // not in this sheet: animationForState falls back to jump
-      declared[name] = animation.footPx;
-      measured[name] = [];
-      for (let f = 0; f < frames; f++) {
-        const data = ctx.getImageData(f * frameSize.x, row * frameSize.y, frameSize.x, frameSize.y).data;
-        let bottommost = -1;
-        for (let y = frameSize.y - 1; y >= 0 && bottommost < 0; y--) {
-          for (let x = 0; x < frameSize.x; x++) {
-            if (data[(y * frameSize.x + x) * 4 + 3] > 10) { bottommost = y; break; }
-          }
+    for (const [name, frames] of Object.entries(atlas.animations)) {
+      if (!name.startsWith('dog_')) continue;
+      declared[name] = frames.map((frame) => frame.foot);
+      measured[name] = frames.map(({ x, y, w, h }) => {
+        const data = ctx.getImageData(x, y, w, h).data;
+        for (let row = h - 1; row >= 0; row--) {
+          for (let column = 0; column < w; column++) if (data[(row * w + column) * 4 + 3] > 10) return h - 1 - row;
         }
-        measured[name].push(bottommost < 0 ? 0 : frameSize.y - 1 - bottommost);
-      }
+        return 0;
+      });
     }
-    return { measured, declared };
+    return { declared, measured };
   });
-  expect(Object.keys(result.measured)).toEqual(['idle', 'run', 'jump']);
+  expect(Object.keys(result.measured)).toHaveLength(6);
   expect(result.declared).toEqual(result.measured);
 });
 

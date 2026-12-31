@@ -12,14 +12,14 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: 'npm exec vite -- --host 127.0.0.1 --port 24187 --strictPort',
+      command: 'npm exec vite -- --host 127.0.0.1 --port 24187 --strictPort --bypass-lock',
       url: 'http://127.0.0.1:24187',
       reuseExistingServer: false,
       timeout: 120_000,
     },
     {
       // The app served under a subfolder (tests/e2e/subpath.spec.ts).
-      command: 'npm exec vite -- --host 127.0.0.1 --port 24188 --strictPort --base /bolts/',
+      command: 'npm exec vite -- --host 127.0.0.1 --port 24188 --strictPort --bypass-lock --base /bolts/',
       url: 'http://127.0.0.1:24188/bolts/',
       reuseExistingServer: false,
       timeout: 120_000,

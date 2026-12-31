@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AudioManager, createAudioGraph } from '../../src/audio/AudioManager';
+import { OVERLAP_SECONDS, PRELOAD_SECONDS, type MediaDeck } from '../../src/audio/StreamedLoop';
 
 class FakeGain {
   gain = { setValueAtTime: vi.fn() };
@@ -18,6 +19,34 @@ class FakeSource {
   stop = vi.fn();
 }
 
+class FakeDeck {
+  preload = '';
+  currentTime = 0;
+  paused = true;
+  ended = false;
+  onloadedmetadata: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  ontimeupdate: (() => void) | null = null;
+  onended: (() => void) | null = null;
+  url = '';
+  play = vi.fn(async () => { this.paused = false; });
+  pause = vi.fn(() => { this.paused = true; });
+  load = vi.fn();
+  removeAttribute = vi.fn(() => { this.url = ''; });
+  getAttribute = () => this.url || null;
+  readonly duration: number;
+  private readonly readable: boolean;
+  constructor(duration: number, readable = true) {
+    this.duration = duration;
+    this.readable = readable;
+  }
+  set src(value: string) {
+    this.url = value;
+    queueMicrotask(() => (this.readable ? this.onloadedmetadata : this.onerror)?.call(null));
+  }
+  get src() { return this.url; }
+}
+
 class FakeContext {
   state = 'running';
   currentTime = 12;
@@ -32,6 +61,12 @@ class FakeContext {
   createBufferSource = vi.fn(() => {
     const source = new FakeSource();
     this.sources.push(source);
+    return source;
+  });
+  mediaSources: Array<{ connect: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn> }> = [];
+  createMediaElementSource = vi.fn(() => {
+    const source = { connect: vi.fn(), disconnect: vi.fn() };
+    this.mediaSources.push(source);
     return source;
   });
   decodeAudioData = vi.fn(async () => ({}) as AudioBuffer);
@@ -62,6 +97,8 @@ describe('AudioManager', () => {
     vi.stubGlobal('window', { AudioContext: vi.fn(function () { return context; }) });
     fetchMock = vi.fn<typeof fetch>().mockResolvedValue(response());
     vi.stubGlobal('fetch', fetchMock);
+    // The default track is short, so it is decoded into a buffer; streaming has its own tests below.
+    vi.stubGlobal('Audio', vi.fn(function () { return new FakeDeck(5); }));
     manager = new AudioManager();
   });
 
@@ -426,5 +463,139 @@ describe('AudioManager', () => {
     expect(musicResponse.arrayBuffer).not.toHaveBeenCalled();
     expect(context.decodeAudioData).not.toHaveBeenCalled();
     expect(context.sources).toHaveLength(0);
+  });
+
+  describe('long tracks', () => {
+    let decks: FakeDeck[];
+    let revoke: ReturnType<typeof vi.spyOn>;
+    const stream = (duration = 120) => {
+      manager.dispose();
+      context.state = 'running'; // dispose() closed the shared fake
+      decks = [];
+      manager = new AudioManager(Math.random, () => {
+        const deck = new FakeDeck(duration);
+        decks.push(deck);
+        return deck as unknown as MediaDeck;
+      });
+    };
+    beforeEach(() => {
+      revoke = vi.spyOn(URL, 'revokeObjectURL');
+      stream();
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it('streams through two media elements into the music bus, decoding nothing', async () => {
+      await manager.playMusic('./long.mp3');
+      expect(context.decodeAudioData).not.toHaveBeenCalled();
+      expect(decks).toHaveLength(2);
+      expect(decks[0].url).toMatch(/^blob:/);
+      expect(decks[1].url).toBe(''); // not loaded until it is nearly needed
+      expect(context.mediaSources).toHaveLength(2);
+      for (const source of context.mediaSources) expect(source.connect).toHaveBeenCalledExactlyOnceWith(context.gains.at(-2));
+      expect(decks[0].play).toHaveBeenCalledOnce();
+      expect(decks[1].play).not.toHaveBeenCalled();
+      expect(fetchMock).toHaveBeenCalledOnce();
+    });
+
+    it('starts the other element from the top just before the end, again and again', async () => {
+      await manager.playMusic('./long.mp3');
+      vi.useFakeTimers();
+      const [first, second] = decks;
+      first.currentTime = 100;
+      first.ontimeupdate?.();
+      vi.advanceTimersByTime(30_000);
+      expect(second.play).not.toHaveBeenCalled();
+      first.currentTime = 120 - PRELOAD_SECONDS;
+      first.ontimeupdate?.();
+      expect(second.url).toBe(first.url);
+      expect(second.play).not.toHaveBeenCalled();
+      first.currentTime = 120 - OVERLAP_SECONDS - 0.2;
+      first.ontimeupdate?.();
+      first.ontimeupdate?.(); // a second report does not schedule a second start
+      vi.advanceTimersByTime(190);
+      expect(second.play).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(20);
+      expect(second.play).toHaveBeenCalledOnce();
+      expect(first.url).not.toBe('');
+      first.onended?.(); // it has played out: the track is let go
+      expect(first.url).toBe('');
+      second.currentTime = 119.9;
+      second.ontimeupdate?.();
+      vi.advanceTimersByTime(0);
+      expect(first.play).toHaveBeenCalledTimes(2);
+      expect(first.currentTime).toBe(0);
+    });
+
+    it('carries on from the end when the timer never ran', async () => {
+      await manager.playMusic('./long.mp3');
+      decks[0].onended?.();
+      expect(decks[1].play).toHaveBeenCalledOnce();
+      expect(decks[1].url).toMatch(/^blob:/);
+    });
+
+    it('loops on the first element when the browser will not let the second play', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      await manager.playMusic('./long.mp3');
+      decks[1].play.mockRejectedValueOnce(new Error('not allowed'));
+      decks[0].onended?.();
+      await vi.waitFor(() => expect(decks[0].play).toHaveBeenCalledTimes(2));
+      expect(decks[0].url).toMatch(/^blob:/);
+    });
+
+    it('waits under a suspended context for the gesture that resumes it, and starts inside that gesture', async () => {
+      context.state = 'suspended';
+      await manager.playMusic('./long.mp3');
+      expect(decks[0].play).not.toHaveBeenCalled();
+      const resumed = manager.resumeContext();
+      expect(decks[0].play).toHaveBeenCalledOnce(); // before anything was awaited
+      await resumed;
+      await manager.resumeContext();
+      expect(decks[0].play).toHaveBeenCalledOnce();
+    });
+
+    it('tries again on the next gesture after the autoplay rules refuse', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      manager.dispose();
+      context.state = 'running';
+      const refused = new FakeDeck(120);
+      refused.play.mockRejectedValueOnce(Object.assign(new Error('no gesture'), { name: 'NotAllowedError' }));
+      const queue = [refused, new FakeDeck(120)];
+      manager = new AudioManager(Math.random, () => queue.shift() as unknown as MediaDeck);
+      await manager.playMusic('./long.mp3');
+      await manager.resumeContext();
+      expect(refused.play).toHaveBeenCalledTimes(2);
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('releases both elements, their nodes and the blob when the music stops', async () => {
+      await manager.playMusic('./long.mp3');
+      manager.stopMusic();
+      for (const deck of decks) {
+        expect(deck.pause).toHaveBeenCalled();
+        expect(deck.removeAttribute).toHaveBeenCalledWith('src');
+        expect(deck.onended).toBeNull();
+      }
+      for (const source of context.mediaSources) expect(source.disconnect).toHaveBeenCalledOnce();
+      expect(revoke).toHaveBeenCalledOnce();
+    });
+
+    it('decodes a track an element cannot read, and leaves the prior track when that fails too', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      await manager.playMusic('./long.mp3');
+      const playing = decks[0];
+      const url = playing.url;
+      expect(url).not.toBe('');
+      context.decodeAudioData.mockRejectedValueOnce(new Error('invalid audio'));
+      manager.dispose();
+      context.state = 'running';
+      const queue = [playing, new FakeDeck(120), new FakeDeck(120, false)];
+      manager = new AudioManager(Math.random, () => queue.shift() as unknown as MediaDeck);
+      playing.pause.mockClear();
+      await manager.playMusic('./long.mp3');
+      await manager.playMusic('./broken.mp3');
+      expect(context.decodeAudioData).toHaveBeenCalledOnce();
+      expect(warn).toHaveBeenCalledOnce();
+      expect(playing.pause).not.toHaveBeenCalled();
+    });
   });
 });

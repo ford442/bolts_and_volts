@@ -1,3 +1,4 @@
+import type { GpuInfo } from '../gl/context';
 import type { InputSource } from './actions';
 import { ReplayCursor, decodeReplay, type MissionCounts } from './replay';
 
@@ -14,6 +15,8 @@ export type E2ePlayOutcome =
   | { completed: true; ticks: number; results: MissionCounts }
   | { completed: false; ticks: number; reason: string };
 
+export type E2eDrawn = { camera: { x: number; y: number }; player: { x: number; y: number } };
+
 export type E2eHook = {
   /** True once the module, the first level and the loop are up. */
   ready: boolean;
@@ -21,6 +24,10 @@ export type E2eHook = {
   levels(): string[];
   /** Ticks the loop has run since the page opened (every `input.poll`). */
   ticks(): number;
+  /** The granted context attributes, renderer string and MAX_TEXTURE_SIZE. */
+  gpu(): GpuInfo;
+  /** Where the last frame drew the camera and the driven dog (after interpolation). */
+  drawn(): E2eDrawn;
   /** Load a level from its spawn (forgetting any checkpoint) and stay frozen. */
   load(levelId: string): Promise<boolean>;
   /** Stop or resume the simulation (drawing goes on). */
@@ -37,8 +44,14 @@ declare global {
 export class E2eControl {
   frozen = true;
   tickCount = 0;
+  drawn: E2eDrawn = { camera: { x: 0, y: 0 }, player: { x: 0, y: 0 } };
   private cursor: ReplayCursor | null = null;
   private finish: ((outcome: E2ePlayOutcome) => void) | null = null;
+
+  /** Called after every draw. A copy: the loop reuses the frame's objects. */
+  onDraw(frame: { camera: { x: number; y: number }; player: { position: { x: number; y: number } } }): void {
+    this.drawn = { camera: { ...frame.camera }, player: { ...frame.player.position } };
+  }
 
   /** The loop's input: the replay's keys while one is playing, else the real devices. */
   wrap(source: InputSource): InputSource {

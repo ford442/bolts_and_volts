@@ -57,6 +57,7 @@ MissionResults Game::getResults() const {
 
 bool Game::restoreCheckpoint(int index) {
     const bool restored = sim.restoreCheckpoint(index);
+    if (restored) markDiscontinuity();
     dispatchEvents();
     return restored;
 }
@@ -83,6 +84,7 @@ bool Game::loadLevel(uintptr_t address, int size) {
     pendingEvents.clear();
     particleSystem.clear();
     sim.resyncInput();
+    markDiscontinuity();
     return true;
 }
 
@@ -109,6 +111,9 @@ void Game::dispatchEvents() {
     for (std::size_t i = 0; i < pendingEvents.size(); ++i) {
         const SimEvent event = pendingEvents[i];
         particleSystem.onEvent(event, playerSize);
+        // A respawned dog jumps to its respawn point (the camera may snap with it); a control swap trades the
+        // snapshot's player and partner.
+        if (event.type == SimEventType::Respawned || event.type == SimEventType::ControlSwapped) markDiscontinuity();
         switch (event.type) {
             case SimEventType::Jumped:
             case SimEventType::Launched: playSound("jump"); break;
@@ -176,7 +181,7 @@ int Game::captureFrame() {
         + particles.size() * PARTICLE_STRIDE;
     frameBuffer.resize(length);
     float* out = frameBuffer.data();
-    std::fill(out, out + HEADER_SIZE, 0.0f);  // reserved slots stay 0
+    std::fill(out, out + HEADER_SIZE, 0.0f);  // unwritten slots stay 0
 
     out[PLAYER_X] = player.position.x;
     out[PLAYER_Y] = player.position.y;
@@ -205,6 +210,7 @@ int Game::captureFrame() {
     out[MISSION_TICKS] = static_cast<float>(results.ticks);
     out[MISSION_RESPAWNS] = static_cast<float>(results.respawns);
     out[MISSION_COLLECTED] = static_cast<float>(results.collected);
+    out[DISCONTINUITY] = static_cast<float>(discontinuity);
 
     // Platforms and goals are not in the snapshot: they cannot change after loadLevel, and the renderer draws the
     // arrays src/game/loop.ts kept from the level it passed in. Movers are the exception: their current centre is in
@@ -299,6 +305,7 @@ bool Game::loadState(uintptr_t address, int size) {
     sim.drainEvents(pendingEvents);
     pendingEvents.clear();
     particleSystem.clear();
+    markDiscontinuity();
     return true;
 }
 

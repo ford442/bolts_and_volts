@@ -47,7 +47,8 @@ export const FRAME = {
   MISSION_TICKS: 24,
   MISSION_RESPAWNS: 25,
   MISSION_COLLECTED: 26,
-  /** slot 27 is reserved and written as 0 */
+  /** changes when something teleported (level load, restored state or checkpoint, respawn, a change of the driven dog): draw no interpolation across it */
+  DISCONTINUITY: 27,
   HEADER_SIZE: 28,
   /** hazards, payload, terminals, doors, plates, crates, collectibles: x, y, w, h, flag (hazard enabled / payload carried / terminal used / door open / plate pressed / crate broken / collectible collected) */
   ENTITY_STRIDE: 5,

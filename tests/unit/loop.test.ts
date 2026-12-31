@@ -131,7 +131,7 @@ describe('startGameLoop and WebGL context loss', () => {
       game,
       renderer: renderer as unknown as LoopRenderer,
       input: { poll: () => 0, discard() {} },
-      assets: { playerTexture: texture, platformTexture: texture, backgroundLayers: [], decorLayers: { distant: [], mid: [], foreground: [] }, platforms: [], platformVisualFlags: [], goals: [], launchers: [] },
+      assets: { platformTexture: texture, backgroundLayers: [], decorLayers: { distant: [], mid: [], foreground: [] }, platforms: [], platformVisualFlags: [], goals: [], launchers: [] },
       ...extra,
     } as unknown as GameLoopOptions;
     const stop = startGameLoop(options);
@@ -325,5 +325,78 @@ describe('startGameLoop and WebGL context loss', () => {
     scheduled?.(16); // e.g. the browser had already queued it
     expect(renderer.draws).toBe(1);
     stop();
+  });
+});
+
+describe('startGameLoop interpolation', () => {
+  let pending: FrameRequestCallback | null = null;
+  afterEach(() => vi.unstubAllGlobals());
+
+  // A sim whose camera moves one unit a tick and teleports when told to.
+  const setup = (motion: 'auto' | 'off') => {
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { pending = cb; return 1; });
+    vi.stubGlobal('cancelAnimationFrame', () => { pending = null; });
+    const heap = new Float32Array(FRAME.HEADER_SIZE);
+    let x = 0;
+    let discontinuity = 1;
+    const drawn: number[] = [];
+    const texture = {} as TextureObject;
+    const stop = startGameLoop({
+      module: { HEAPF32: heap },
+      game: {
+        handleInput() {},
+        update() { x += 1; },
+        captureFrame() { heap[FRAME.CAMERA_X] = x; heap[FRAME.DISCONTINUITY] = discontinuity; return FRAME.HEADER_SIZE; },
+        framePtr: () => 0,
+      },
+      renderer: { drawScene: (scene: Scene) => { drawn.push(scene.camera.x); }, isContextLost: () => false, onContextChange: () => () => {} },
+      input: { poll: () => 0, discard() {} },
+      assets: { platformTexture: texture, backgroundLayers: [], decorLayers: { distant: [], mid: [], foreground: [] }, platforms: [], platformVisualFlags: [], goals: [], launchers: [] },
+      motion: () => motion,
+    } as unknown as GameLoopOptions);
+    let time = 0;
+    const frames = (count: number, hz = 144) => {
+      for (let i = 0; i < count; i++) {
+        const cb = pending;
+        pending = null;
+        cb?.((time += 1000 / hz));
+      }
+    };
+    return { drawn, frames, stop, teleport: (to: number) => { x = to; discontinuity++; } };
+  };
+  const deltas = (values: number[]) => values.slice(1).map((v, i) => v - values[i]);
+
+  it('moves evenly every frame at 144 Hz', () => {
+    const loop = setup('auto');
+    loop.frames(40);
+    loop.drawn.length = 0;
+    loop.frames(48);
+    for (const delta of deltas(loop.drawn)) expect(delta).toBeCloseTo(60 / 144, 6);
+  });
+
+  it('repeats positions at 144 Hz with smoothing off', () => {
+    const loop = setup('off');
+    loop.frames(40);
+    loop.drawn.length = 0;
+    loop.frames(48);
+    expect(deltas(loop.drawn)).toContain(0);
+  });
+
+  it('draws the newest state at 60 Hz', () => {
+    const loop = setup('auto');
+    loop.frames(40, 60);
+    loop.drawn.length = 0;
+    loop.frames(10, 60);
+    for (const value of loop.drawn) expect(Number.isInteger(value)).toBe(true);
+  });
+
+  it('jumps straight to a teleport made between frames', () => {
+    const loop = setup('auto');
+    loop.frames(40);
+    loop.teleport(1000);
+    loop.drawn.length = 0;
+    loop.frames(6);
+    expect(loop.drawn[0]).toBe(1000);
+    expect(Math.min(...loop.drawn)).toBeGreaterThanOrEqual(999);
   });
 });

@@ -54,7 +54,7 @@ Bolts & Volts is a 2D platformer combining C++ game logic with a React/WebGL2 fr
      - Web Audio API wrapper for SFX playback and looped music
 
 3. **Assets & Levels**
-   - Sprites: `public/wazzy_spritesheet.png`, `public/platform.png`, `public/background.webp`
+   - Sprites: `public/atlas.png` + `atlas.json` (built from `art/source/atlas/` by `npm run pack:atlas`), `public/platform.png`, `public/background.webp`
    - Audio: `public/background-music.mp3` plus the SFX in `public/audio/` with their table `public/audio/sfx.json`
    - Levels: `public/levels/test-1.json` (loaded and parsed by WASM)
 
@@ -85,7 +85,7 @@ Bolts & Volts is a 2D platformer combining C++ game logic with a React/WebGL2 fr
 ### WebGL Rendering
 
 - **Shader uniforms:** Use `Renderer` class methods to set matrices, positions, and sampler uniforms. Shader source is imported as raw strings with `?raw` Vite query parameter.
-- **Texture atlases:** `animationMap` in `gl/sprites.ts` defines sprite regions (row, frame count, frame size) and per-frame `footPx`, the transparent rows under the feet.
+- **Texture atlases:** `public/atlas.json` defines every dog pose and entity frame (`src/lib/atlasSchema.ts`); change art in `art/source/atlas/` and run `npm run pack:atlas`.
 - **Blending:** textures are premultiplied on upload; blend `ONE, ONE_MINUS_SRC_ALPHA`, and premultiply solid colours.
 - **Buffer management:** buffers and one VAO per program are created once and reused; sprites are instanced (one draw per same-texture run), the projection is set only on resize.
 

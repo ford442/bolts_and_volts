@@ -1,64 +1,64 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { AbilityState, AnimState } from '../../src/game/snapshot';
-import { animationForState, animationMap, ENTITY_ATLAS_RECTS, footOffset, PLATFORM_TILE_WIDTH, platformTiles } from '../../src/gl/sprites';
+import { AbilityState, AnimState, CatState } from '../../src/game/snapshot';
+import { animationForState, catAnimation, footOffset, PLATFORM_TILE_WIDTH, platformTiles } from '../../src/gl/sprites';
 import { mipLevels, premultiply } from '../../src/gl/textures';
+import { ANIMATION_NAMES, parseAtlas } from '../../src/lib/atlasSchema';
+// @ts-expect-error: a plain script with no types
+import { buildAtlas, formatAtlasJson, IMAGE_PATH, readRgba } from '../../scripts/pack_atlas.mjs';
 
-describe('simulation-driven animation rows', () => {
-  it('defines six 64px rows, preserving the idle/run frame counts', () => {
-    expect(Object.values(animationMap).map((animation) => animation.row)).toEqual([0, 1, 2, 3, 4, 5]);
-    expect(Object.values(animationMap).map((animation) => animation.frames)).toEqual([2, 4, 1, 1, 1, 1]);
-    for (const animation of Object.values(animationMap)) expect(animation.frameSize).toEqual({ x: 64, y: 64 });
-  });
+const shipped = readFileSync(fileURLToPath(new URL('../../public/atlas.json', import.meta.url)), 'utf8');
 
+describe('animation selection', () => {
   it.each([
-    [AnimState.Idle, animationMap.idle],
-    [AnimState.Run, animationMap.run],
-    [AnimState.Jump, animationMap.jump],
-    [AnimState.Fall, animationMap.fall],
-    [999, animationMap.idle],
-  ])('selects state %s on a taller sheet', (state, expected) => {
-    expect(animationForState(state, AbilityState.Ready, 0, 384)).toBe(expected);
+    [AnimState.Idle, 'dog_idle'], [AnimState.Run, 'dog_run'], [AnimState.Jump, 'dog_jump'], [AnimState.Fall, 'dog_fall'], [999, 'dog_idle'],
+  ])('state %i is %s', (state, name) => {
+    expect(animationForState(state, AbilityState.Ready, 0)).toBe(name);
+    expect(animationForState(state, AbilityState.Cooldown, 1)).toBe(name);
   });
 
-  it.each([AnimState.Idle, AnimState.Run, AnimState.Jump, AnimState.Fall])('active abilities override state %s without a renderer timer', (state) => {
-    expect(animationForState(state, AbilityState.Active, 0, 384)).toBe(animationMap.pound);
-    expect(animationForState(state, AbilityState.Active, 1, 384)).toBe(animationMap.hover);
-    expect(animationForState(state, AbilityState.Active, 999, 384)).toBe(animationMap.pound);
-    expect(animationForState(state, AbilityState.Cooldown, 1, 384)).toBe(animationForState(state));
+  it('shows the active ability of the character', () => {
+    expect(animationForState(AnimState.Fall, AbilityState.Active, 0)).toBe('dog_pound');
+    expect(animationForState(AnimState.Jump, AbilityState.Active, 1)).toBe('dog_hover');
   });
 
-  it('falls back to jump for each missing row on the legacy three-row sheet', () => {
-    expect(animationForState(AnimState.Fall, AbilityState.Ready, 0, 192)).toBe(animationMap.jump);
-    expect(animationForState(AnimState.Fall, AbilityState.Active, 0, 192)).toBe(animationMap.jump);
-    expect(animationForState(AnimState.Jump, AbilityState.Active, 1, 192)).toBe(animationMap.jump);
-    expect(animationForState(AnimState.Idle, AbilityState.Ready, 0, 192)).toBe(animationMap.idle);
-    expect(animationForState(AnimState.Run, AbilityState.Ready, 0, 192)).toBe(animationMap.run);
-  });
-
-  it('checks the selected row independently rather than requiring all six rows', () => {
-    expect(animationForState(AnimState.Fall, AbilityState.Ready, 0, 256)).toBe(animationMap.fall);
-    expect(animationForState(AnimState.Jump, AbilityState.Active, 0, 320)).toBe(animationMap.pound);
-    expect(animationForState(AnimState.Jump, AbilityState.Active, 1, 383)).toBe(animationMap.jump);
+  it('picks a cat by its state', () => {
+    expect([CatState.Patrol, CatState.Notice, CatState.Pounce, CatState.Recover, CatState.Stunned].map(catAnimation))
+      .toEqual(['cat_patrol', 'cat_alert', 'cat_alert', 'cat_alert', 'cat_stunned']);
   });
 });
 
-it('defines six fixed, nonoverlapping 32px entity atlas rectangles', () => {
-  expect(Object.values(ENTITY_ATLAS_RECTS)).toEqual(
-    Array.from({ length: 6 }, (_, i) => ({ x: i * 32, y: 0, width: 32, height: 32 })),
-  );
+describe('the shipped atlas', () => {
+  it('has every animation, with a frame for each pose the simulation steps through', () => {
+    const atlas = parseAtlas(JSON.parse(shipped));
+    expect(Object.keys(atlas.animations)).toEqual([...ANIMATION_NAMES]);
+    expect([atlas.animations.dog_idle.length, atlas.animations.dog_run.length]).toEqual([2, 4]);
+  });
+
+  it('is what packing art/source/atlas gives (npm run pack:atlas after changing a source)', async () => {
+    const built = await buildAtlas();
+    expect(shipped).toBe(formatAtlasJson(built.json));
+    const image = await readRgba(IMAGE_PATH);
+    expect([image.width, image.height]).toEqual([built.width, built.height]);
+    expect(Buffer.compare(image.data, built.data)).toBe(0);
+  });
+
+  it('is refused when a frame is missing or outside the image', () => {
+    const missing = JSON.parse(shipped);
+    delete missing.animations.crate;
+    expect(() => parseAtlas(missing)).toThrow();
+    const outside = JSON.parse(shipped);
+    outside.animations.crate[0].x = outside.width;
+    expect(() => parseAtlas(outside)).toThrow(/outside the image/);
+  });
 });
 
 describe('sprite metadata', () => {
   it('lowers a sprite by its frame\'s transparent rows under the feet, scaled to its height', () => {
-    expect(footOffset(animationMap.idle, 0, 1)).toBeCloseTo(15 / 64);
-    expect(footOffset(animationMap.run, 2, 2)).toBeCloseTo(20 / 64);
-    expect(footOffset(animationMap.fall, 0, 1)).toBe(0); // no art yet: no offset
-  });
-
-  it('declares a foot value per frame for every row the shipped sheet has', () => {
-    for (const animation of [animationMap.idle, animationMap.run, animationMap.jump]) {
-      expect(animation.footPx).toHaveLength(animation.frames);
-    }
+    const frame = { x: 0, y: 0, w: 64, h: 64, foot: 16 };
+    expect(footOffset(frame, 1)).toBe(0.25);
+    expect(footOffset(frame, 2)).toBe(0.5);
   });
 
   it('tiles platforms in whole repeats of about PLATFORM_TILE_WIDTH, at least one', () => {

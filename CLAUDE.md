@@ -83,6 +83,7 @@ C++ sim (cpp/src/sim) → Game.cpp (embind) → src/wasm/main.js + main.wasm (+ 
 **Rendering and assets**
 - Every texture is premultiplied; blending is `ONE, ONE_MINUS_SRC_ALPHA`; both shaders output premultiplied colour.
 - Fetch from `public/` through `assetUrl()` (never a root-absolute `/levels/...`): the build is served from `./` or `/bolts/`.
+- Dog and entity sprites are data: change `art/source/atlas/`, run `npm run pack:atlas`, commit `public/atlas.{png,json}`.
 - Asset budget (`npm run check:assets`): masters go in `art/source/`, not `public/`; keep each SFX short.
 
 **Input**: one path for every device, the Actions layer (`src/game/actions.ts`); the fixed hotkeys are in `src/game/hotkeys.ts`.

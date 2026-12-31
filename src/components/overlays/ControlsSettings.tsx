@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { ACTIONS, type Action, type Actions } from '../../game/actions';
 import {
-  ACTION_LABELS, MAX_BINDINGS_PER_ACTION, TOUCH_MODES, bindButton, bindKey, keyLabel, padLabel, resetDevice, unbind, withTouchMode,
-  type Bindings, type EditResult, type TouchMode,
+  ACTION_LABELS, MAX_BINDINGS_PER_ACTION, MOTION_MODES, TOUCH_MODES, withMotionMode, bindButton, bindKey, keyLabel, padLabel, resetDevice, unbind, withTouchMode,
+  type Bindings, type EditResult, type MotionMode, type TouchMode,
 } from '../../game/bindings';
 import { newlyPressedButton } from '../../game/gamepad';
 
@@ -17,6 +17,8 @@ type Props = {
 };
 
 const TOUCH_LABELS: Record<TouchMode, string> = { auto: 'Auto (touch screens)', on: 'Always on', off: 'Off' };
+
+const MOTION_LABELS: Record<MotionMode, string> = { auto: 'Auto', off: 'Off' };
 
 const describe = (result: EditResult & { ok: true }): string =>
   result.movedFrom ? `Moved from "${ACTION_LABELS[result.movedFrom]}".` : '';
@@ -174,6 +176,19 @@ const ControlsSettings = ({ bindings, actions, onChange }: Props) => {
           onChange={(e) => onChange(withTouchMode(bindings, e.target.value as TouchMode))}
         >
           {TOUCH_MODES.map((mode) => <option key={mode} value={mode}>{TOUCH_LABELS[mode]}</option>)}
+        </select>
+      </div>
+      <h3>Display</h3>
+      <div className="settings-row">
+        <label className="settings-note" htmlFor="motion-mode">Smooth motion on high-refresh displays</label>
+        <select
+          id="motion-mode"
+          value={bindings.motion}
+          data-testid="motion-mode"
+          className="game-control"
+          onChange={(e) => onChange(withMotionMode(bindings, e.target.value as MotionMode))}
+        >
+          {MOTION_MODES.map((mode) => <option key={mode} value={mode}>{MOTION_LABELS[mode]}</option>)}
         </select>
       </div>
       <div className="settings-message" role="status" data-testid="bindings-message">{message}</div>

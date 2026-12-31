@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 import type { FrameState } from '../game/snapshot';
+import { formatGpuInfo, type GpuInfo } from '../gl/context';
 import {
   GRID_STEPS,
   INITIAL_AUTHORING_STATE,
@@ -67,7 +68,7 @@ export const useAuthoringTools = () => {
     },
     cullDebug: () => cullDebugRef.current,
     /** Per frame: cursor -> world coordinates, the readout text, and the options handed to the renderer. */
-    overlay: (frame: FrameState, canvas: HTMLCanvasElement): AuthoringOverlay | null => {
+    overlay: (frame: FrameState, canvas: HTMLCanvasElement, gpu: GpuInfo): AuthoringOverlay | null => {
       const current = stateRef.current;
       if (!current.grid && !current.hud) {
         snappedRef.current = null;
@@ -89,6 +90,7 @@ export const useAuthoringTools = () => {
           snapped ? `snap   ${f(snapped.x)}, ${f(snapped.y)}` : 'snap   -',
           `camera ${f(camera.x)}, ${f(camera.y)}`,
           `view   x ${f(camera.x - view.x / 2)}..${f(camera.x + view.x / 2)}  y ${f(camera.y - view.y / 2)}..${f(camera.y + view.y / 2)}`,
+          formatGpuInfo(gpu),
         ].join('\n');
         if (readout.textContent !== text) readout.textContent = text;
       }
