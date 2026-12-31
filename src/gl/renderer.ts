@@ -1,7 +1,7 @@
 import { VIEW_WORLD_WIDTH } from '../lib/authoring';
 import type { CanvasSize } from '../lib/canvasSize';
 import type { CullStats } from '../lib/culling';
-import { GlContext, type ContextStatus } from './context';
+import { GlContext, readGpuInfo, type ContextStatus, type GpuInfo } from './context';
 import { Programs, type DrawStats } from './programs';
 import { SceneComposer, type Scene, type SceneTextures } from './scene';
 import { ENTITY_ATLAS_RECTS } from './sprites';
@@ -40,11 +40,17 @@ export class Renderer {
   // The camera of the frame being drawn: sprite positions in the batch are relative to it.
   private camera = { x: 0, y: 0 };
 
-  constructor(canvas: HTMLCanvasElement, spriteVsSource: string, spriteFsSource: string, bgVsSource: string, bgFsSource: string) {
+  private readonly gpuInfo: GpuInfo;
+
+  constructor(
+    canvas: HTMLCanvasElement, spriteVsSource: string, spriteFsSource: string, bgVsSource: string, bgFsSource: string,
+    powerPreference?: WebGLPowerPreference,
+  ) {
     this.context = new GlContext(canvas, () => {
       this.initGL();
       this.textures.restoreAll();
-    });
+    }, powerPreference);
+    this.gpuInfo = readGpuInfo(this.context.gl);
     this.programs = new Programs(this.context.gl, { spriteVs: spriteVsSource, spriteFs: spriteFsSource, bgVs: bgVsSource, bgFs: bgFsSource });
     this.textures = new TextureStore(this.context);
     this.initGL();
@@ -99,6 +105,11 @@ export class Renderer {
   private initGL() {
     this.programs.init();
     this.updateViewport();
+  }
+
+  /** What the browser granted when the context was made. */
+  public getGpuInfo(): GpuInfo {
+    return this.gpuInfo;
   }
 
   /** True between `webglcontextlost` and a successful rebuild. Drawing while lost does nothing. */

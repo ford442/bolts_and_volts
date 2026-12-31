@@ -39,6 +39,7 @@ import {
 } from '../game/session';
 import { loadSimLevel } from '../game/simLevel';
 import type { FrameState } from '../game/snapshot';
+import { powerPreferenceFor, type GpuInfo } from '../gl/context';
 import { Renderer } from '../gl/renderer';
 import { emptyDecorLayers, type Scene } from '../gl/scene';
 import { assetUrl } from '../lib/assetUrl';
@@ -71,7 +72,7 @@ export type GameRuntimeOptions = {
   abilityHudRef: RefObject<HTMLDivElement | null>;
   cullReadoutRef: RefObject<HTMLDivElement | null>;
   /** The authoring overlay for this frame (and the place to update the authoring readout). */
-  authoringOverlay: (frame: FrameState, canvas: HTMLCanvasElement) => AuthoringOverlay | null;
+  authoringOverlay: (frame: FrameState, canvas: HTMLCanvasElement, gpu: GpuInfo) => AuthoringOverlay | null;
   cullDebug: () => boolean;
   /** `?edit`: start in the level editor's edit mode (read once, at mount). */
   editMode?: boolean;
@@ -471,7 +472,10 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
       });
 
       // Handles webglcontextlost/restored itself: the loop below pauses on loss and resumes once textures are back.
-      const liveRenderer = new Renderer(canvas, vertexShaderSource, fragmentShaderSource, backgroundVertexSource, backgroundFragmentSource);
+      const liveRenderer = new Renderer(
+        canvas, vertexShaderSource, fragmentShaderSource, backgroundVertexSource, backgroundFragmentSource,
+        powerPreferenceFor(window.location.search),
+      );
       renderer = liveRenderer;
       const applyPendingSize = () => {
         if (!pendingSize) return;
@@ -618,7 +622,7 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
         pollInputs: () => gamepad.poll(),
         beforeTick: (bits) => l.recorder.push(bits),
         ghost,
-        overlay: (frame) => optionsRef.current.authoringOverlay(frame, canvas),
+        overlay: (frame) => optionsRef.current.authoringOverlay(frame, canvas, liveRenderer.getGpuInfo()),
         cullDebug: () => optionsRef.current.cullDebug(),
         decorate: (scene, frame) => l.decorate?.(scene, frame),
         afterDraw: (frame) => {
@@ -667,6 +671,7 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
           ready: true,
           levels: () => l.levels.map((level) => level.id),
           ticks: () => e2e.tickCount,
+          gpu: () => liveRenderer.getGpuInfo(),
           load: async (levelId) => {
             e2e.frozen = true;
             const loaded = await load(levelId, { restart: true });

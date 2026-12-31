@@ -1,3 +1,4 @@
+import type { GpuInfo } from '../gl/context';
 import type { InputSource } from './actions';
 import { ReplayCursor, decodeReplay, type MissionCounts } from './replay';
 
@@ -21,6 +22,8 @@ export type E2eHook = {
   levels(): string[];
   /** Ticks the loop has run since the page opened (every `input.poll`). */
   ticks(): number;
+  /** The granted context attributes, renderer string and MAX_TEXTURE_SIZE. */
+  gpu(): GpuInfo;
   /** Load a level from its spawn (forgetting any checkpoint) and stay frozen. */
   load(levelId: string): Promise<boolean>;
   /** Stop or resume the simulation (drawing goes on). */

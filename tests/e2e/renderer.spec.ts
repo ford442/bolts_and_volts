@@ -142,7 +142,7 @@ test('creates an opaque, non-MSAA context with no depth or stencil buffer', asyn
     stencil: false,
     premultipliedAlpha: true,
     preserveDrawingBuffer: false,
-    powerPreference: 'high-performance',
+    powerPreference: 'default',
     failIfMajorPerformanceCaveat: false,
   });
 });
