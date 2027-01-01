@@ -161,7 +161,7 @@ A single object, not an array. Overlap picks it up; it then rides centred on top
 
 Pressing the ability key (`E`) while **Volts** overlaps an unused terminal switches its target on for the rest of the level load and marks the terminal used (shown by its used sprite): a door opens for good, a hazard is disabled. That press is the terminal's: it works on the ground or in the air, and while hover is on cooldown, and it does not start a hover or touch the cooldown. Away from a terminal, or at a used one, `E` is the ability as before. Bolts at a terminal gets no terminal effect: `E` stays the ground pound, which only works airborne.
 
-Courier art uses `public/entities.png` through the instanced sprite batch. Its six 32×32 pixel rectangles occupy one horizontal row, in this order: hazard, hazard disabled, payload, payload carried, terminal, terminal used. The fixed rectangle table lives in `src/gl/renderer.ts`; level JSON does not override it. If the atlas cannot load, a console warning is logged and the original solid red/grey, bronze and green/dim-green textures remain the fallback.
+Courier art, like every world entity and both dogs, comes from the sprite atlas (`public/atlas.png` + `atlas.json`, see [authoring and assets](./authoring-and-assets.md#assets-public)); level JSON does not override it.
 
 Example (from `public/levels/courier-1.json`):
 

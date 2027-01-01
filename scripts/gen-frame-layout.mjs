@@ -37,9 +37,9 @@ export const LAYOUT = {
     ['MISSION_TICKS', 24, 'fixed ticks since the level loaded (stops at the goal)'],
     ['MISSION_RESPAWNS', 25],
     ['MISSION_COLLECTED', 26],
-    // 27 reserved.
+    ['DISCONTINUITY', 27, 'changes when something teleported (level load, restored state or checkpoint, respawn, a change of the driven dog): draw no interpolation across it'],
   ],
-  headerSize: [28, 'slot 27 is reserved and written as 0'],
+  headerSize: [28],
   strides: [
     ['ENTITY_STRIDE', 5, 'hazards, payload, terminals, doors, plates, crates, collectibles: x, y, w, h, flag (hazard enabled / payload carried / terminal used / door open / plate pressed / crate broken / collectible collected)'],
     ['MOVER_STRIDE', 3, 'after the collectibles: platform index (into the level\'s platforms), x, y (current centre)'],

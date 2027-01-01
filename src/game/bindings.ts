@@ -12,7 +12,11 @@ export type PadBindings = Record<Action, number[]>;
 export type TouchMode = 'auto' | 'on' | 'off';
 export const TOUCH_MODES: readonly TouchMode[] = ['auto', 'on', 'off'];
 
-export type Bindings = { keyboard: KeyBindings; gamepad: PadBindings; touch: TouchMode };
+/** Smooth motion between ticks on a display faster than 60 Hz (src/game/interpolation.ts). */
+export type MotionMode = 'auto' | 'off';
+export const MOTION_MODES: readonly MotionMode[] = ['auto', 'off'];
+
+export type Bindings = { keyboard: KeyBindings; gamepad: PadBindings; touch: TouchMode; motion: MotionMode };
 
 /** Most keys (or buttons) one action may have. */
 export const MAX_BINDINGS_PER_ACTION = 2;
@@ -38,6 +42,7 @@ export const defaultBindings = (): Bindings => ({
     pause: [9],
   },
   touch: 'auto',
+  motion: 'auto',
 });
 
 // Keys that cannot be bound: the fixed hotkeys (map select, authoring), modifiers and keys the browser or the page needs.
@@ -103,6 +108,8 @@ export const parseBindings = (raw: string | null): Bindings => {
   }
   const touch = TOUCH_MODES.find((mode) => mode === data.touch);
   if (touch) bindings.touch = touch;
+  const motion = MOTION_MODES.find((mode) => mode === data.motion);
+  if (motion) bindings.motion = motion;
   dedupe(bindings.keyboard);
   dedupe(bindings.gamepad);
   // Pause is the way back to the menus: it always keeps a key.
@@ -190,6 +197,8 @@ export const unbind = (bindings: Bindings, device: Device, action: Action, input
 export const resetDevice = (bindings: Bindings, device: Device): Bindings => ({ ...bindings, [device]: defaultBindings()[device] });
 
 export const withTouchMode = (bindings: Bindings, touch: TouchMode): Bindings => ({ ...bindings, touch });
+
+export const withMotionMode = (bindings: Bindings, motion: MotionMode): Bindings => ({ ...bindings, motion });
 
 /** The actions a key is bound to (normally one). */
 export const actionsForKey = (keyboard: KeyBindings, code: string): Action[] => ACTIONS.filter((action) => keyboard[action].includes(code));

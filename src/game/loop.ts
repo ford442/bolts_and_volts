@@ -7,6 +7,7 @@ import type { Game, GameModule, Platform } from '../wasm/loader';
 import type { CorePlatform } from '../lib/levelData';
 import type { InputSource } from './actions';
 import { characterPresentation, GHOST_TINT } from './characters';
+import { interpolateFrame, interpolationAlpha, RefreshDetector } from './interpolation';
 import { bitsToInput } from './replay';
 import { createFrameState, readFrame, viewFrame, type FrameState, type MoverView } from './snapshot';
 import { FIXED_STEP, MAX_STEPS_PER_FRAME } from './timing';
@@ -37,7 +38,6 @@ export const advanceAccumulator = (accumulator: number, elapsedSeconds: number, 
 
 /** Level-dependent draw inputs. Mutated in place by level loading; read once per frame. */
 export type SceneAssets = {
-  playerTexture: TextureObject;
   platformTexture: TextureObject;
   backgroundLayers: BackgroundLayer[];
   decorLayers: DecorLayers;
@@ -89,8 +89,14 @@ export type GameLoopOptions = {
   /**
    * A second game replaying a recorded run beside this one (the ghost): `tick()` after each tick of the main game, so
    * the two stay in step, and `capture()` once per frame for its state to draw (null: nothing to draw).
+   * `previous()` is its state from before its last tick, for interpolation.
    */
-  ghost?: { tick(): void; capture(): FrameState | null };
+  ghost?: { tick(): void; capture(): FrameState | null; previous?(): FrameState | null };
+  /**
+   * Read every frame: whether to interpolate between ticks on a display faster than 60 Hz (`auto`, the default) or
+   * always draw the newest state (`off`).
+   */
+  motion?: () => 'auto' | 'off';
   /**
    * Read every frame, and again before each tick. While true the simulation is not touched (no `handleInput`, no
    * `update`), but the last snapshot is still drawn, so the frame stays on screen under an overlay. A tick that sets
@@ -121,6 +127,10 @@ const NO_QUADS: readonly OverlayQuad[] = [];
 export const startGameLoop = (options: GameLoopOptions): (() => void) => {
   const { module, game, renderer, input, assets } = options;
   const frame = createFrameState();
+  // The state before the last tick run, to interpolate from. Kept across frames that run no tick.
+  const before = createFrameState();
+  let hasBefore = false;
+  const refresh = new RefreshDetector();
   // One scene for every frame: the snapshot's arrays and objects are refilled in place by readFrame, so pointing at
   // them once is enough; the rest is refreshed per frame from `assets` (a level load replaces its arrays).
   const scene: Scene = emptyScene();
@@ -153,6 +163,12 @@ export const startGameLoop = (options: GameLoopOptions): (() => void) => {
     scheduled = false;
   };
 
+  const capture = (out: FrameState) => {
+    const length = game.captureFrame();
+    // Re-read HEAPF32 every time: memory growth replaces it and detaches the old buffer.
+    readFrame(viewFrame(module.HEAPF32, game.framePtr(), length), out);
+  };
+
   const tick = (timestamp: number) => {
     scheduled = false;
     if (stopped || renderer.isContextLost()) return;
@@ -161,6 +177,7 @@ export const startGameLoop = (options: GameLoopOptions): (() => void) => {
 
     const elapsed = lastTime === null ? 0 : (timestamp - lastTime) / 1000;
     lastTime = timestamp;
+    refresh.sample(elapsed);
     const isPaused = options.paused?.() ?? false;
     const advanced = advanceAccumulator(accumulator, elapsed, isPaused);
     accumulator = advanced.accumulator;
@@ -170,14 +187,18 @@ export const startGameLoop = (options: GameLoopOptions): (() => void) => {
       if (options.paused?.()) break;
       const bits = input.poll();
       options.beforeTick?.(bits);
+      capture(before);
+      hasBefore = true;
       game.handleInput(bitsToInput(bits, heldKeys));
       game.update(FIXED_STEP);
       options.ghost?.tick();
     }
 
-    const length = game.captureFrame();
-    // Re-read HEAPF32 every frame: memory growth replaces it and detaches the old buffer.
-    readFrame(viewFrame(module.HEAPF32, game.framePtr(), length), frame);
+    // Captured again even when no tick ran: a level load or restore happens between frames.
+    capture(frame);
+    const smooth = (options.motion?.() ?? 'auto') === 'auto' && refresh.isHighRefresh();
+    const alpha = interpolationAlpha(accumulator);
+    if (smooth && hasBefore) interpolateFrame(before, frame, alpha);
     applyMovers(frame.movers, assets.platforms);
 
     // Linked to the snapshot's objects (refilled in place by readFrame) every frame, so whatever `decorate` replaced
@@ -200,7 +221,6 @@ export const startGameLoop = (options: GameLoopOptions): (() => void) => {
     scene.platformTexture = assets.platformTexture;
     scene.goals = assets.goals;
     scene.launchers = assets.launchers;
-    scene.player.texture = assets.playerTexture;
     scene.player.tint = characterPresentation(frame.character).tint;
     scene.player.abilityState = frame.abilityState;
     scene.player.character = frame.character;
@@ -214,6 +234,8 @@ export const startGameLoop = (options: GameLoopOptions): (() => void) => {
       p.character = dog.character;
     }
     const ghostFrame = options.ghost?.capture() ?? null;
+    const ghostBefore = ghostFrame && smooth ? options.ghost?.previous?.() : null;
+    if (ghostFrame && ghostBefore) interpolateFrame(ghostBefore, ghostFrame, alpha);
     if (ghostFrame) {
       const count = 1 + ghostFrame.partners.length;
       ghosts.length = count;

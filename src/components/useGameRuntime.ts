@@ -44,6 +44,7 @@ import {
 } from '../game/session';
 import { loadSimLevel } from '../game/simLevel';
 import type { FrameState } from '../game/snapshot';
+import { powerPreferenceFor, type GpuInfo } from '../gl/context';
 import { Renderer } from '../gl/renderer';
 import { emptyDecorLayers, type Scene } from '../gl/scene';
 import { assetUrl } from '../lib/assetUrl';
@@ -57,19 +58,33 @@ import type { LevelIssueSummary } from '../lib/levelValidator';
 import { loadWasmModule, type Game } from '../wasm/loader';
 
 export type { AudioStatus, BootState, CompletedReplay, CompletedRun, ShownDialogue } from '../game/runtime/types';
+import vertexShaderSource from '../gl/shaders/tex.vert.glsl?raw';
+import fragmentShaderSource from '../gl/shaders/tex.frag.glsl?raw';
+import backgroundFragmentSource from '../gl/shaders/background.frag.glsl?raw';
+import backgroundVertexSource from '../gl/shaders/background.vert.glsl?raw';
 
+const PLATFORM_TEXTURE_URL = './platform.png';
+export const INITIAL_VOLUME = 0.5;
+
+/** What the page is waiting on before the first frame: the WASM module, the textures and the first level. */
+export type BootState = { phase: 'loading' } | { phase: 'ready' } | { phase: 'error'; message: string };
+/** Sounds load beside the game, not before it: `failed` names those that never arrived (they stay silent). */
+export type AudioStatus = { pending: boolean; failed: string[] };
 /** Read every frame (through a ref), so they may change on any render. */
 export type GameRuntimeOptions = {
   canvasRef: RefObject<HTMLCanvasElement | null>;
   abilityHudRef: RefObject<HTMLDivElement | null>;
   cullReadoutRef: RefObject<HTMLDivElement | null>;
   /** The authoring overlay for this frame (and the place to update the authoring readout). */
-  authoringOverlay: (frame: Parameters<RuntimeSurface['authoringOverlay']>[0], canvas: HTMLCanvasElement) => ReturnType<RuntimeSurface['authoringOverlay']>;
+  authoringOverlay: (
+    frame: Parameters<RuntimeSurface['authoringOverlay']>[0],
+    canvas: HTMLCanvasElement,
+    gpu: GpuInfo,
+  ) => ReturnType<RuntimeSurface['authoringOverlay']>;
   cullDebug: () => boolean;
   /** `?edit`: start in the level editor's edit mode (read once, at mount). */
   editMode?: boolean;
 };
-
 /**
  * The React adapter over `GameRuntime` (src/game/runtime): one runtime per component, started on its canvas and torn
  * down on unmount. The component re-renders when the runtime's state changes, which is never per frame.
@@ -197,7 +212,10 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
       });
 
       // Handles webglcontextlost/restored itself: the loop below pauses on loss and resumes once textures are back.
-      const liveRenderer = new Renderer(canvas, vertexShaderSource, fragmentShaderSource, backgroundVertexSource, backgroundFragmentSource);
+      const liveRenderer = new Renderer(
+        canvas, vertexShaderSource, fragmentShaderSource, backgroundVertexSource, backgroundFragmentSource,
+        powerPreferenceFor(window.location.search),
+      );
       renderer = liveRenderer;
       const applyPendingSize = () => {
         if (!pendingSize) return;
@@ -205,15 +223,13 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
         pendingSize = null;
       };
       applyPendingSize();
-      const [playerTexture, platformTexture] = await Promise.all([
-        liveRenderer.loadTexture(WAZZY_SPRITESHEET_URL),
+      const [platformTexture] = await Promise.all([
         // Tiled along each platform (REPEAT), see platformTiles in gl/sprites.ts.
         liveRenderer.loadTexture(PLATFORM_TEXTURE_URL, { repeat: true }),
-        liveRenderer.loadEntityAtlas(),
+        liveRenderer.loadAtlas(),
       ]);
       // Geometry starts as the level a new Game holds (Game.cpp defaultLevel) and changes only with loadLevel.
       const assets: SceneAssets = {
-        playerTexture,
         platformTexture,
         backgroundLayers: [],
         decorLayers: emptyDecorLayers(),
@@ -344,10 +360,12 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
         pollInputs: () => gamepad.poll(),
         beforeTick: (bits) => l.recorder.push(bits),
         ghost,
-        overlay: (frame) => optionsRef.current.authoringOverlay(frame, canvas),
+        motion: () => l.bindings.motion,
+        overlay: (frame) => optionsRef.current.authoringOverlay(frame, canvas, liveRenderer.getGpuInfo()),
         cullDebug: () => optionsRef.current.cullDebug(),
         decorate: (scene, frame) => l.decorate?.(scene, frame),
         afterDraw: (frame) => {
+          e2e?.onDraw(frame);
           writeAbilityHud?.(frame);
           const cullReadout = optionsRef.current.cullReadoutRef.current;
           if (optionsRef.current.cullDebug() && cullReadout) {
@@ -393,6 +411,8 @@ export const useGameRuntime = (options: GameRuntimeOptions): { state: GameRuntim
           ready: true,
           levels: () => l.levels.map((level) => level.id),
           ticks: () => e2e.tickCount,
+          gpu: () => liveRenderer.getGpuInfo(),
+          drawn: () => e2e.drawn,
           load: async (levelId) => {
             e2e.frozen = true;
             const loaded = await load(levelId, { restart: true });

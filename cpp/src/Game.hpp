@@ -68,6 +68,9 @@ public:
 
 private:
     void dispatchEvents();
+    // Something teleported: the renderer must not interpolate from the frame before (FrameLayout::DISCONTINUITY).
+    // Shell-side only, not simulation state: it is never saved or hashed.
+    void markDiscontinuity() { discontinuity = (discontinuity + 1) & 0xFFFFFFu; }  // stays exact as a float
     void playSound(const std::string& soundName);
 
     Simulation sim;
@@ -79,6 +82,7 @@ private:
     emscripten::val dialogueCallback = emscripten::val::null();
     std::vector<std::uint8_t> levelInput;  // levelBuffer's
     std::vector<float> frameBuffer;
+    std::uint32_t discontinuity = 0;
     SimState savedState;                   // saveState's output
     std::vector<std::uint8_t> stateInput;  // stateBuffer's
 };

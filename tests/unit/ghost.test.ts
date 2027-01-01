@@ -41,7 +41,9 @@ describe('Ghost', () => {
     const ghost = new Ghost(module);
     expect(ghost.start(level, replay())).toBe(true);
     for (let i = 0; i < 5; i++) ghost.tick();
-    expect(log).toEqual(['load', 'input 2', 'update', 'input 2', 'update', 'input 4', 'update']);
+    expect(log.filter((entry) => entry !== 'capture')).toEqual(['load', 'input 2', 'update', 'input 2', 'update', 'input 4', 'update']);
+    // Nothing left to play: nothing to interpolate from.
+    expect(ghost.previous()).toBeNull();
     expect(ghost.active).toBe(true);
   });
 
@@ -65,7 +67,8 @@ describe('Ghost', () => {
     log.length = 0;
     ghost.start(level, replay());
     ghost.tick();
-    expect(log).toEqual(['load', 'input 2', 'update']);
+    expect(log).toEqual(['load', 'capture', 'input 2', 'update']);
+    expect(ghost.previous()).not.toBeNull();
   });
 
   it('will not race a replay that resumed from a checkpoint (it has no shared clock)', () => {

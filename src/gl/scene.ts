@@ -1,12 +1,13 @@
 import type { CatView, FlagBox, ParticleView, PlayerAnimation } from '../game/snapshot';
-import { AbilityState, CatState } from '../game/snapshot';
+import { AbilityState } from '../game/snapshot';
+import type { AnimationName, AtlasFrame } from '../lib/atlasSchema';
 import { VIEW_WORLD_WIDTH, type AuthoringOverlay } from '../lib/authoring';
 import { boxOverlapsRect, CULL_DEBUG_INSET, CULL_MARGIN, emptyCullStats, insetRect, visibleRect, type CullStats, type Rect } from '../lib/culling';
 import type { DecorLayerName } from '../lib/levelData';
 import { paintAuthoringOverlay, paintCullRect, QuadPainter, type OverlayTextures } from './overlays';
 import type { ParallaxDraw } from './programs';
 import { newSpriteInstance, spriteAt, SpriteBatch } from './spriteBatch';
-import { animationForState, ENTITY_ATLAS_RECTS, footOffset, NO_TINT, platformTiles, type EntityAtlasState, type Tint } from './sprites';
+import { animationForState, catAnimation, footOffset, NO_TINT, platformTiles, type Atlas, type Tint } from './sprites';
 import type { TextureObject } from './textures';
 
 /**
@@ -24,8 +25,6 @@ const AUTHORING_DIM_ALPHA = 0.3;
 const ONE_WAY_PLATFORM_ALPHA = 0.6;
 /** Breakable platforms: the platform texture, warmed and cracked-looking, so "pound this" reads at a glance. */
 const BREAKABLE_TINT: Tint = [1.0, 0.62, 0.4, 0.6];
-/** An open door stays faintly visible, so the player can see where it will close. */
-const OPEN_DOOR_ALPHA = 0.18;
 /** The dog the keys are not driving is drawn slightly faded. */
 const PARTNER_ALPHA = 0.8;
 const GHOST_ALPHA = 0.4;
@@ -89,7 +88,6 @@ export type ScenePlayer = {
   position: Vec2;
   size: Vec2;
   /** Null: no player drawn. */
-  texture: TextureObject | null;
   animation: PlayerAnimation | null;
   /** This instance's own tint, so nothing drawn after the player can pick it up. */
   tint: Tint;
@@ -97,7 +95,7 @@ export type ScenePlayer = {
   character: number;
 };
 
-/** The other dog on a two-dog level: same sheet as the player, its own tint. */
+/** The other dog on a two-dog level: same art as the player, its own tint. */
 export type ScenePartner = {
   position: Vec2;
   size: Vec2;
@@ -107,7 +105,7 @@ export type ScenePartner = {
   character: number;
 };
 
-/** The dogs of a recorded run replayed beside the live one (`Ghost`): same sheet, drawn pale and translucent. */
+/** The dogs of a recorded run replayed beside the live one (`Ghost`): same art, drawn pale and translucent. */
 export type SceneGhost = ScenePartner;
 
 /**
@@ -134,9 +132,9 @@ export type Scene = {
   launchers: readonly Box[];
   entities: SceneEntities;
   player: ScenePlayer;
-  /** Drawn under the player, with the player's texture. */
+  /** Drawn under the player. */
   partners: readonly ScenePartner[];
-  /** Drawn under everything else that moves, with the player's texture. */
+  /** Drawn under everything else that moves. */
   ghosts: readonly SceneGhost[];
   particles: readonly ParticleView[];
   authoring: AuthoringOverlay | null;
@@ -161,7 +159,6 @@ export const emptyScene = (): Scene => ({
   player: {
     position: { x: 0, y: 0 },
     size: { x: 1, y: 1 },
-    texture: null,
     animation: null,
     tint: NO_TINT,
     abilityState: AbilityState.Ready,
@@ -181,22 +178,6 @@ export type SceneTextures = OverlayTextures & {
   goal: TextureObject;
   collisionPlayer: TextureObject;
   collisionPlatform: TextureObject;
-  hazard: TextureObject;
-  hazardOff: TextureObject;
-  payload: TextureObject;
-  terminal: TextureObject;
-  terminalUsed: TextureObject;
-  launcher: TextureObject;
-  door: TextureObject;
-  plate: TextureObject;
-  platePressed: TextureObject;
-  crate: TextureObject;
-  collectible: TextureObject;
-  /** Cat body per `CatState`, plus the eye marking the way it faces. */
-  catPatrol: TextureObject;
-  catAlert: TextureObject;
-  catStunned: TextureObject;
-  catEye: TextureObject;
 };
 
 /** The world-space view: its size, and world units per CSS pixel (for constant-width overlay lines). */
@@ -209,8 +190,8 @@ export class SceneComposer {
   private readonly platformVisible: boolean[] = [];
   private readonly platformBroken: boolean[] = [];
   private cullStats: CullStats = emptyCullStats();
-  /** The optional entity atlas (entities.png); null: solid fallback colours. */
-  entityAtlas: TextureObject | null = null;
+  /** The sprite atlas. Null until loaded: dogs and world entities are not drawn without it. */
+  atlas: Atlas | null = null;
   /** Red player / green platform collision boxes. */
   collisionDebug = false;
 
@@ -294,64 +275,42 @@ export class SceneComposer {
     const { entities } = scene;
     stats.entities.total = entities.hazards.length + entities.payloads.length + entities.terminals.length + scene.launchers.length
       + entities.doors.length + entities.plates.length + entities.crates.length + entities.collectibles.length + entities.cats.length;
-    const pushEntity = (box: Box, fallback: TextureObject, alpha: number, state?: EntityAtlasState) => {
-      const atlas = state ? this.entityAtlas : null;
-      const texture = atlas ?? fallback;
-      const s = spriteAt(this.sprite, box.position.x, box.position.y, box.size.x, box.size.y, texture);
+    const pushEntity = (box: Box, name: AnimationName, alpha: number, flip = false) => {
+      const atlas = this.atlas;
+      if (!atlas) return;
+      const s = this.atlasSprite(atlas, atlas.animations[name][0], box.position.x, box.position.y, box.size);
       s.alpha = alpha;
-      if (atlas && state) {
-        const rect = ENTITY_ATLAS_RECTS[state];
-        s.frameX = rect.x; s.frameY = rect.y;
-        s.frameW = rect.width; s.frameH = rect.height;
-      }
-      if (batch.pushIfVisible(texture, s, cullRect)) stats.entities.drawn++;
+      s.flip = flip;
+      if (batch.pushIfVisible(atlas.texture, s, cullRect)) stats.entities.drawn++;
     };
-    for (const plate of entities.plates) pushEntity(plate, plate.flag ? textures.platePressed : textures.plate, 1);
+    for (const plate of entities.plates) pushEntity(plate, plate.flag ? 'plate_down' : 'plate_up', 1);
     // Doors and crates are solid (the sim collides with them); drawn with the triggers since they come from the snapshot.
-    for (const door of entities.doors) pushEntity(door, textures.door, door.flag ? OPEN_DOOR_ALPHA : 1);
-    for (const crate of entities.crates) if (!crate.flag) pushEntity(crate, textures.crate, 1);
-    for (const item of entities.collectibles) if (!item.flag) pushEntity(item, textures.collectible, 1);
-    for (const launcher of scene.launchers) pushEntity(launcher, textures.launcher, 1);
-    for (const terminal of entities.terminals) {
-      pushEntity(terminal, terminal.flag ? textures.terminalUsed : textures.terminal, 1, terminal.flag ? 'terminalUsed' : 'terminal');
-    }
-    for (const hazard of entities.hazards) {
-      pushEntity(hazard, hazard.flag ? textures.hazard : textures.hazardOff, 1, hazard.flag ? 'hazard' : 'hazardOff');
-    }
-
-    // Cats: a body coloured by state and an eye on the side they face.
-    for (const cat of entities.cats) {
-      const body = cat.state === CatState.Stunned ? textures.catStunned
-        : cat.state === CatState.Patrol ? textures.catPatrol : textures.catAlert;
-      const s = spriteAt(this.sprite, cat.position.x, cat.position.y, cat.size.x, cat.size.y, body);
-      if (!batch.pushIfVisible(body, s, cullRect)) continue;
-      stats.entities.drawn++;
-      if (cat.state === CatState.Stunned) continue; // eyes shut
-      const eye = Math.min(cat.size.x, cat.size.y) * 0.25;
-      const ex = cat.position.x + (cat.facingLeft ? -1 : 1) * (cat.size.x / 2 - eye);
-      const ey = cat.position.y + cat.size.y / 2 - eye;
-      batch.push(textures.catEye, spriteAt(this.sprite, ex, ey, eye, eye, textures.catEye));
-    }
+    for (const door of entities.doors) pushEntity(door, door.flag ? 'door_open' : 'door_closed', 1);
+    for (const crate of entities.crates) if (!crate.flag) pushEntity(crate, 'crate', 1);
+    for (const item of entities.collectibles) if (!item.flag) pushEntity(item, 'collectible', 1);
+    for (const launcher of scene.launchers) pushEntity(launcher, 'launcher', 1);
+    for (const terminal of entities.terminals) pushEntity(terminal, terminal.flag ? 'terminal_used' : 'terminal', 1);
+    for (const hazard of entities.hazards) pushEntity(hazard, hazard.flag ? 'hazard' : 'hazard_off', 1);
+    // Cat art faces right.
+    for (const cat of entities.cats) pushEntity(cat, catAnimation(cat.state), 1, cat.facingLeft);
 
     // Authoring mode: fade the player, its debug box, the payload and particles so platforms and the background stay readable.
     const dimAlpha = scene.authoring?.strongOutlines === true ? AUTHORING_DIM_ALPHA : 1;
 
     const player = scene.player;
-    if (player.texture) {
-      for (const ghost of scene.ghosts) {
-        this.pushDog(player.texture, ghost, ghost.animation, ghost.tint, ghost.abilityState, ghost.character, dimAlpha * GHOST_ALPHA);
-      }
-      for (const partner of scene.partners) {
-        this.pushDog(player.texture, partner, partner.animation, partner.tint, partner.abilityState, partner.character, dimAlpha * PARTNER_ALPHA);
-      }
+    for (const ghost of scene.ghosts) {
+      this.pushDog(ghost, ghost.animation, ghost.tint, ghost.abilityState, ghost.character, dimAlpha * GHOST_ALPHA);
     }
-    if (player.texture && player.animation) {
-      this.pushDog(player.texture, player, player.animation, player.tint, player.abilityState, player.character, dimAlpha);
+    for (const partner of scene.partners) {
+      this.pushDog(partner, partner.animation, partner.tint, partner.abilityState, partner.character, dimAlpha * PARTNER_ALPHA);
+    }
+    if (player.animation) {
+      this.pushDog(player, player.animation, player.tint, player.abilityState, player.character, dimAlpha);
       if (this.collisionDebug) this.pushBox(player, textures.collisionPlayer, dimAlpha, null);
     }
 
     // The payload goes over the player: when carried it sits on top of the collision box.
-    for (const payload of entities.payloads) pushEntity(payload, textures.payload, dimAlpha, payload.flag ? 'payloadCarried' : 'payload');
+    for (const payload of entities.payloads) pushEntity(payload, payload.flag ? 'payload_carried' : 'payload', dimAlpha);
 
     stats.particles.total = scene.particles.length;
     for (const p of scene.particles) {
@@ -376,18 +335,25 @@ export class SceneComposer {
     if (scene.cullDebug) paintCullRect(this.painter, cullRect, view.px, textures.snap);
   }
 
-  /** One dog from the shared sheet, lowered by the frame's transparent rows under the feet so they meet the box bottom. */
-  private pushDog(texture: TextureObject, box: Box, anim: PlayerAnimation, tint: Tint, abilityState: number, character: number, alpha: number): void {
-    const animation = animationForState(anim.state, abilityState, character, texture.height);
-    const frame = anim.frame % animation.frames;
-    const y = box.position.y - footOffset(animation, frame, box.size.y);
-    const s = spriteAt(this.sprite, box.position.x, y, box.size.x, box.size.y, texture);
-    s.frameX = frame * animation.frameSize.x; s.frameY = animation.row * animation.frameSize.y;
-    s.frameW = animation.frameSize.x; s.frameH = animation.frameSize.y;
+  /** `frame` of the atlas stretched over a `size` box centred at (x, y). The result is reused by the next call. */
+  private atlasSprite(atlas: Atlas, frame: AtlasFrame, x: number, y: number, size: Vec2) {
+    const s = spriteAt(this.sprite, x, y, size.x, size.y, atlas.texture);
+    s.frameX = frame.x; s.frameY = frame.y;
+    s.frameW = frame.w; s.frameH = frame.h;
+    return s;
+  }
+
+  /** One dog, lowered by the frame's transparent rows under the feet so they meet the box bottom. */
+  private pushDog(box: Box, anim: PlayerAnimation, tint: Tint, abilityState: number, character: number, alpha: number): void {
+    const atlas = this.atlas;
+    if (!atlas) return;
+    const animation = atlas.animations[animationForState(anim.state, abilityState, character)];
+    const frame = animation[anim.frame % animation.length];
+    const s = this.atlasSprite(atlas, frame, box.position.x, box.position.y - footOffset(frame, box.size.y), box.size);
     s.flip = anim.facingLeft;
     s.alpha = alpha;
     s.tintR = tint[0]; s.tintG = tint[1]; s.tintB = tint[2]; s.tintDesaturate = tint[3];
-    this.batch.push(texture, s);
+    this.batch.push(atlas.texture, s);
   }
 
   /** Solid quad (goals, debug boxes), culled against `rect` when given. */
