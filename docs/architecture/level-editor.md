@@ -23,7 +23,7 @@ Keys (not while typing in a field): `Ctrl/Cmd+Z` undo, `Ctrl/Cmd+Shift+Z` or `Ct
 ```
 GameCanvas ──?edit──▶ React.lazy(LevelEditor)            (its own chunk; the game bundle never loads it)
      │                      │
-useGameRuntime ── EditorHost ┘   module, canvas, levels(), fetchLevel, texture loaders,
+GameRuntime ───── EditorHost ┘   module, canvas, levels(), fetchLevel, texture loaders,
      │                           setDecorator, setListener, setMode, playtest(level, name)
 startGameLoop ── decorate(scene, frame) ── drawScene
 ```

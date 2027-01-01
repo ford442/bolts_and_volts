@@ -9,7 +9,7 @@ const clamp = (value: number, min: number, max: number): number => Math.min(max,
  * Turns parsed background/decor configs into GPU-backed layers. Textures are cached per URL for the
  * renderer's lifetime, so switching levels or pressing R does not re-upload shared images.
  */
-export const createLevelAssetLoader = (renderer: Renderer, logPrefix: () => string) => {
+export const createLevelAssetLoader = (renderer: Pick<Renderer, 'loadTexture'>, logPrefix: () => string) => {
   const backgroundTextureCache = new Map<string, Promise<TextureObject>>();
   const decorTextureCache = new Map<string, Promise<TextureObject>>();
   const cached = (cache: Map<string, Promise<TextureObject>>, url: string, repeat: boolean): Promise<TextureObject> => {

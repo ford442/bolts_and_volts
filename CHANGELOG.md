@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- **The game's session logic left React.** `src/game/runtime/` holds it in plain TypeScript: a pure session machine (pause, settings, playtest, level complete), `GameRuntime` (boot and the level lifecycle, behind ports for the module, renderer, audio, devices, storage, clock and page) and a small external store. `useGameRuntime.ts` is now a `useSyncExternalStore` adapter. No new dependency and no intended behaviour change. Tests: the machine, the store, and the runtime with fake ports.
+
 ### Added
 
 - **Presentation: smooth motion, a data-driven atlas, streamed music.** *Interpolation:* on a display faster than 70 Hz the renderer draws between the last two 60 Hz snapshots (dogs, partner, ghost, cats, hazards, movers, crates, payload, camera), trailing the simulation by up to one tick; header slot 27 is now a discontinuity counter so nothing smears across a load, respawn, restore or control swap; Settings has "Smooth motion on high-refresh displays: auto / off". *Atlas:* every dog pose and world entity comes from `public/atlas.png` + `atlas.json`, packed from `art/source/atlas/` by `npm run pack:atlas` and validated with Valibot, replacing `ENTITY_ATLAS_RECTS`, the hard-coded animation map and the solid-colour quads (a placeholder pass with today's look; `entities.png` is gone, and the game no longer starts without the atlas). *Music:* long tracks stream through media elements instead of being decoded whole (about 40 MiB of PCM before), and the default track's 1.85 s of trailing silence was cut. *Context:* `powerPreference` is `default` (`?gpu=high` for the discrete GPU; not benchmarked), and the granted attributes, renderer string and `MAX_TEXTURE_SIZE` are in `window.__bv.gpu()` and the `H` readout. No simulation change: `SIM_VERSION` stays 1 and the golden replays are unchanged. Also: `@vitejs/plugin-react` 5.2 and `--bypass-lock` on the e2e dev servers, so CI installs and runs with Vite 8 again.

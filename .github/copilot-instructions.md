@@ -41,7 +41,7 @@ Bolts & Volts is a 2D platformer combining C++ game logic with a React/WebGL2 fr
 2. **TypeScript/React Frontend** (`src/`)
    - **Components:**
      - `App.tsx` — Main layout with header, game canvas, footer
-     - `GameCanvas.tsx` — the view: canvas plus `overlays/*`, wired to `useGameRuntime.ts` (WASM, renderer, level loader, audio, the loop in `src/game/loop.ts`, teardown), `useAuthoringTools.ts` and the hotkey table (`src/game/hotkeys.ts`). No per-frame React state.
+     - `GameCanvas.tsx` — the view: canvas plus `overlays/*`, wired to `useGameRuntime.ts` (a thin adapter over `src/game/runtime/GameRuntime.ts`: WASM, renderer, level loader, audio, the loop in `src/game/loop.ts`, teardown), `useAuthoringTools.ts` and the hotkey table (`src/game/hotkeys.ts`). No per-frame React state.
    - **WebGL Rendering** (`gl/`)
      - `renderer.ts` facade; `context.ts` (context attributes, loss/restore), `programs.ts` (shaders, VAOs, instanced draws), `textures.ts` (premultiplied `createImageBitmap` uploads into `texStorage2D`), `scene.ts` (`Scene` → sprites in paint order), `overlays.ts` (debug and authoring), `sprites.ts` (animation and foot metadata)
      - Background parallax rendering; platforms tile their texture by world width
@@ -61,7 +61,7 @@ Bolts & Volts is a 2D platformer combining C++ game logic with a React/WebGL2 fr
 ### Data Flow
 
 1. React renders `GameCanvas` with a canvas element
-2. On mount, `useGameRuntime` loads WASM module and textures in parallel
+2. On mount, `GameRuntime.start` loads WASM module and textures in parallel
 3. Game loop (via `requestAnimationFrame`):
    - Accumulate real time; per whole 1/60 s tick (max 4), call `handleInput()` then `update(1/60)`
    - Call `captureFrame()` once and decode the snapshot (`src/game/snapshot.ts`)

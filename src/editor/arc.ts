@@ -4,7 +4,7 @@ import { AnimState, createFrameState, readFrame, viewFrame } from '../game/snaps
 import { FIXED_STEP } from '../game/timing';
 import { normalizeLevelData } from '../lib/levelData';
 import type { LevelFile, Vec2 } from '../lib/levelSchema';
-import type { Game, GameModule } from '../wasm/loader';
+import type { GamePort, ModulePort } from '../game/runtime/ports';
 import { DOG_SIZE } from './kinds';
 
 /**
@@ -24,7 +24,7 @@ export const arcStart = (launcher: { position: Vec2; size: Vec2 }): Vec2 => ({
   y: launcher.position.y - launcher.size.y / 2 + DOG_SIZE.y / 2,
 });
 
-export const launcherArc = (module: GameModule, game: Game, draft: LevelFile, launcherIndex: number, maxTicks = ARC_MAX_TICKS): Vec2[] => {
+export const launcherArc = (module: ModulePort, game: GamePort, draft: LevelFile, launcherIndex: number, maxTicks = ARC_MAX_TICKS): Vec2[] => {
   const launcher = draft.launchers?.[launcherIndex];
   if (!launcher) return [];
   const start = arcStart(launcher);

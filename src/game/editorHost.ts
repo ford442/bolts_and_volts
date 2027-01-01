@@ -1,8 +1,8 @@
 import type { BackgroundLayer, DecorLayers, Scene } from '../gl/scene';
 import type { BackgroundLayerConfig, DecorConfig } from '../lib/levelData';
 import type { LevelManifestEntry } from '../lib/levelManifest';
-import type { GameModule } from '../wasm/loader';
 import type { ShellAction } from './actions';
+import type { ModulePort } from './runtime/ports';
 import type { MissionResult } from './session';
 import type { FrameState } from './snapshot';
 
@@ -28,7 +28,7 @@ export type EditorListener = {
 
 export type EditorHost = {
   /** For headless runs (the launcher arc preview) in a `Game` of the editor's own. */
-  module: GameModule;
+  module: ModulePort;
   canvas: HTMLCanvasElement;
   levels(): LevelManifestEntry[];
   /** A manifest level's JSON as served (not validated). Rejects when it cannot be fetched or parsed. */
